@@ -65,6 +65,14 @@ func TestGrokResumeReopensTheSessionWorktree(t *testing.T) {
 	if strings.Count(listed, "worktree") != 1 {
 		t.Fatalf("resume opened another worktree:\n%s", listed)
 	}
+	out.Reset()
+	errb.Reset()
+	if code := l.Launch("grok", []string{"--resume", "sess1"}); code != 0 {
+		t.Fatalf("second resume exit %d\n%s\n%s", code, out.String(), errb.String())
+	}
+	if !strings.Contains(out.String(), wt) {
+		t.Fatalf("second resume output %q stderr %s", out.String(), errb.String())
+	}
 }
 
 func TestGrokResumeRefusesASessionOutsideTheHarness(t *testing.T) {

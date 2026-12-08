@@ -84,6 +84,28 @@ func insertSession(s *Session) error {
 		q(s.Scratch), q(s.Build), q(s.Pane), now()))
 }
 
+// reopenSession continues the ended Session that already owns s.Worktree.
+// The worktree column is unique, so a resume cannot insert a second row.
+// It reports whether a row was there.
+func reopenSession(s *Session) (bool, error) {
+	var rows []struct {
+		ID     string `json:"id"`
+		TaskID string `json:"task_id"`
+	}
+	if err := sqlxdb.Query("SELECT id, task_id FROM harness_session WHERE worktree = "+q(s.Worktree), &rows); err != nil {
+		return false, err
+	}
+	if len(rows) == 0 {
+		return false, nil
+	}
+	s.ID, s.TaskID = rows[0].ID, rows[0].TaskID
+	t := now()
+	err := sqlxdb.Exec(fmt.Sprintf("UPDATE harness_session SET ended_at = NULL, started_at = %d, tmux_pane = %s, agent = %s, branch = %s, base = %s WHERE id = %s;\n"+
+		"UPDATE harness_task SET ended_at = NULL, status = 'running' WHERE id = %s",
+		t, q(s.Pane), q(s.Agent), q(s.Branch), q(s.Base), q(s.ID), q(s.TaskID)))
+	return true, err
+}
+
 // endSession closes a Session, releases its Leases, and ends its Task when
 // it is the top-level Session.
 func endSession(s *Session) error {

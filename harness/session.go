@@ -95,6 +95,23 @@ func (b *Broker) open(o openSpec) (*Session, error) {
 	} else if _, err := git(s.Repo, "worktree", "add", "--quiet", "-b", s.Branch, s.Worktree, s.Base); err != nil {
 		return nil, err
 	}
+	if o.Adopt != "" {
+		reopened, err := reopenSession(s)
+		if err != nil {
+			return nil, err
+		}
+		if reopened {
+			old := s.Socket
+			s.Socket = filepath.Join(b.Sockets, s.ID, "broker.sock")
+			if old != s.Socket {
+				_ = os.RemoveAll(filepath.Dir(old))
+			}
+			if err := s.makeDirs(); err != nil {
+				return nil, err
+			}
+			return s, nil
+		}
+	}
 	if s.ParentID == "" {
 		s.TaskID = newID()
 		if err := insertTask(s.TaskID, s.Repo); err != nil {
