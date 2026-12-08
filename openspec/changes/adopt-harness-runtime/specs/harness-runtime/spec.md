@@ -187,7 +187,7 @@ A refused Step SHALL have exactly one Check, and that Check's result SHALL be re
 
 ### Requirement: Skills are out of an agent's reach
 
-Inside a sandbox the skills directory SHALL be read-only. A skill write requested by an agent caller MUST be refused, for either tier. A private skill SHALL be stored as files in nebula s3, never in git or sql: bucket `skills`, key `private/<name>/SKILL.md`, and `private/<name>/<relative path>` for each other file in the skill directory. `c3po skills save --tier private` SHALL put each file with the existing `nebula s3 put <file> s3://skills/private/<name>/<file>`, and SHALL run `nebula s3 make bucket skills` first when the bucket is missing. It MUST NOT read or write the skills git checkout and does not take `--repo`. nebula MUST NOT gain a command for skills. A public save SHALL stay on the git checkout.
+Inside a sandbox the skills directory SHALL be read-only. A skill write requested by an agent caller MUST be refused, for either tier, and every `c3po skills` subcommand MUST refuse an agent caller. A private skill SHALL be one file in nebula s3, never in git or sql: the object `s3://skills/private/<name>/SKILL.md` in bucket `skills`, and no other object. `c3po skills save --tier private --name <name> --path <dir>` SHALL accept only a directory whose one file is SKILL.md; any other file MUST be an error before anything is put. It SHALL run `nebula s3 make bucket skills` first when the bucket is missing, put the file with the existing `nebula s3 put <dir>/SKILL.md s3://skills/private/<name>/SKILL.md`, and delete any other object under `private/<name>/`. `c3po skills remove --tier private --name <name>` SHALL delete that object with `nebula s3 delete`. `c3po skills rename --tier private --from <name> --to <new>` SHALL copy it to `private/<new>/SKILL.md` with `nebula s3 copy` and then delete the old object, and MUST refuse a name already taken. `c3po skills list --tier private` SHALL print one private skill name per line. `c3po skills get --tier private --name <name> --path <file>` SHALL write that one SKILL.md to the file. A private command MUST NOT read or write the skills git checkout and does not take `--repo`. nebula MUST NOT gain a command for skills. Public commands SHALL stay on the git checkout. The same operations SHALL be exported functions of the `skills` package, which r2d2 calls in process.
 
 #### Scenario: An agent cannot save a skill
 
@@ -211,3 +211,42 @@ Inside a sandbox the skills directory SHALL be read-only. A skill write requeste
 - **WHEN** it runs `c3po skills save --tier private`
 - **THEN** c3po MUST refuse before nebula runs
 - **AND** no object SHALL be put
+
+#### Scenario: A private skill refuses a second file
+
+- **GIVEN** the operator has a skill directory holding SKILL.md and one other file
+- **WHEN** the operator runs `c3po skills save --tier private --name <name> --path <dir>`
+- **THEN** c3po MUST exit with an error that names the other file
+- **AND** nebula MUST NOT run and no object SHALL be put
+
+#### Scenario: A save removes a former file of the skill
+
+- **GIVEN** `s3://skills/private/<name>/` holds SKILL.md and `runbooks/a.md` from before a private skill was one file
+- **WHEN** the operator saves a directory holding only SKILL.md as `<name>`
+- **THEN** c3po SHALL put SKILL.md and delete `private/<name>/runbooks/a.md`
+- **AND** another skill's objects SHALL stay
+
+#### Scenario: The operator lists and reads private skills
+
+- **GIVEN** the private skills `alpha` and `beta`
+- **WHEN** the operator runs `c3po skills list --tier private`
+- **THEN** c3po SHALL print `alpha` and `beta`, one per line
+- **WHEN** the operator runs `c3po skills get --tier private --name alpha --path <file>`
+- **THEN** c3po SHALL write `s3://skills/private/alpha/SKILL.md` to the file
+
+#### Scenario: The operator renames and removes a private skill
+
+- **GIVEN** the private skills `alpha` and `beta`
+- **WHEN** the operator renames `alpha` to `beta`
+- **THEN** c3po MUST refuse because `beta` exists
+- **WHEN** the operator renames `alpha` to `gamma`
+- **THEN** c3po SHALL copy the object to `private/gamma/SKILL.md` and delete `private/alpha/SKILL.md`
+- **WHEN** the operator removes `beta`
+- **THEN** c3po SHALL delete `private/beta/SKILL.md`
+- **AND** the skills git checkout MUST be unchanged
+
+#### Scenario: An agent cannot read or change a private skill
+
+- **GIVEN** a caller with `C3PO_ACTOR=agent`
+- **WHEN** it runs `c3po skills list`, `get`, `remove`, or `rename` with `--tier private`
+- **THEN** c3po MUST refuse before nebula runs

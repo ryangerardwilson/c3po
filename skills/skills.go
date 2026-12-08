@@ -3,10 +3,11 @@
 // public skill lives in the skills repository checkout the caller names
 // with --repo, under plugins/r2d2-skills/skills/<name>. Each write commits
 // only that skill's paths as the owner and pushes main. A private skill is
-// a set of objects in nebula s3, s3://skills/private/<name>/, put with the
-// existing nebula s3 commands; a private save never reads or writes the
-// checkout. Only save writes a private skill. An agent caller (C3PO_ACTOR=agent, which every harness sandbox sets) is
-// refused every subcommand.
+// one file, the object s3://skills/private/<name>/SKILL.md in nebula s3,
+// saved, listed, read, removed, and renamed with the existing nebula s3
+// commands; a private write never reads or writes the checkout. An agent
+// caller (C3PO_ACTOR=agent, which every harness sandbox sets) is refused
+// every subcommand.
 package skills
 
 import (
@@ -34,8 +35,12 @@ var namePat = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 var (
 	// ErrAgent refuses an agent caller.
 	ErrAgent = errors.New("an agent cannot write a skill; skills are changed by the operator through r2d2 skills")
-	// ErrPrivateStore refuses a private write other than save.
-	ErrPrivateStore = errors.New("only save writes the private skill store")
+	// ErrPrivateStore refuses a promote without --path: promote does not
+	// read the private skill store.
+	ErrPrivateStore = errors.New("promote does not read the private skill store")
+	// ErrPrivateOnly refuses list or get of a public skill, which is a
+	// directory in the checkout.
+	ErrPrivateOnly = errors.New("list and get read only --tier private; a public skill is a directory in the checkout")
 )
 
 // Request is one skill operation.
@@ -43,7 +48,7 @@ type Request struct {
 	Tier string // public or private
 	Name string
 	To   string // the new name, for rename
-	Path string // the skill's directory, for save and promote
+	Path string // the skill's directory, for save and promote; the file get writes
 	Repo string // the skills repository checkout
 	// Apply makes promote write; without it promote prints the diff only.
 	Apply bool
@@ -53,15 +58,15 @@ type Request struct {
 type Result struct {
 	Message string // the commit subject, or "" when there was nothing to commit
 	Pushed  bool
-	// Objects holds what nebula s3 printed for a private save, one line
-	// per object put or deleted.
+	// Objects holds what nebula s3 printed for a private write or get, one
+	// line per object.
 	Objects []string
 }
 
 // Save writes the directory at r.Path as the public skill r.Name, commits it
 // as Add or Update <name>, and pushes main. A save that changes nothing
-// commits and pushes nothing. A private save puts the directory in nebula
-// s3 instead; see savePrivate.
+// commits and pushes nothing. A private save puts the directory's one
+// SKILL.md in nebula s3 instead; see savePrivate.
 func Save(r Request) (Result, error) {
 	if err := check(r, r.Name); err != nil {
 		return Result{}, err
@@ -81,9 +86,13 @@ func Save(r Request) (Result, error) {
 }
 
 // Remove deletes the public skill r.Name, commits Remove <name>, and pushes.
+// A private remove deletes s3://skills/private/<name>/SKILL.md.
 func Remove(r Request) (Result, error) {
-	if err := checkPublic(r, r.Name); err != nil {
+	if err := check(r, r.Name); err != nil {
 		return Result{}, err
+	}
+	if r.Tier == "private" {
+		return removePrivate(r)
 	}
 	rel := skillPath(r.Name)
 	if _, err := os.Lstat(filepath.Join(r.Repo, rel)); err != nil {
@@ -96,13 +105,17 @@ func Remove(r Request) (Result, error) {
 }
 
 // Rename moves the public skill r.Name to r.To, commits Rename <from> to
-// <to> with both paths, and pushes. A name already taken is refused.
+// <to> with both paths, and pushes. A name already taken is refused. A
+// private rename copies the object to the new name and deletes the old one.
 func Rename(r Request) (Result, error) {
-	if err := checkPublic(r, r.Name); err != nil {
+	if err := check(r, r.Name); err != nil {
 		return Result{}, err
 	}
 	if !namePat.MatchString(r.To) {
 		return Result{}, fmt.Errorf("%q is not a skill name", r.To)
+	}
+	if r.Tier == "private" {
+		return renamePrivate(r)
 	}
 	from, to := skillPath(r.Name), skillPath(r.To)
 	if _, err := os.Lstat(filepath.Join(r.Repo, to)); err == nil {
@@ -127,7 +140,7 @@ func Promote(r Request, diff io.Writer) (Result, error) {
 		return Result{}, err
 	}
 	if r.Path == "" {
-		return Result{}, fmt.Errorf("%w; promote does not read it, so pass --path with the private skill's directory", ErrPrivateStore)
+		return Result{}, fmt.Errorf("%w; pass --path with the private skill's directory", ErrPrivateStore)
 	}
 	rel := skillPath(r.Name)
 	if err := writeDiff(diff, filepath.Join(r.Repo, rel), r.Path, rel); err != nil {
@@ -140,18 +153,6 @@ func Promote(r Request, diff io.Writer) (Result, error) {
 		return Result{}, err
 	}
 	return commitAndPush(r.Repo, "Promote "+r.Name, rel)
-}
-
-// checkPublic is check for a write that only the public tier has: a
-// private remove or rename is refused.
-func checkPublic(r Request, name string) error {
-	if err := check(r, name); err != nil {
-		return err
-	}
-	if r.Tier == "private" {
-		return fmt.Errorf("%w; a private skill cannot be removed or renamed here", ErrPrivateStore)
-	}
-	return nil
 }
 
 // check refuses an agent, a bad tier or name, and, for the public tier, a

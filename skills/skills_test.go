@@ -101,26 +101,6 @@ func TestAnUnchangedSavePushesNothing(t *testing.T) {
 	}
 }
 
-// A private remove or rename writes nothing, in the checkout or the store,
-// and exits 2: only save writes a private skill.
-func TestAPrivateRemoveOrRenameWritesNothing(t *testing.T) {
-	repo, _ := checkout(t)
-	_, log := store(t)
-	head := run(t, repo, "git", "rev-parse", "HEAD")
-	for _, args := range [][]string{
-		{"remove", "--tier", "private", "--name", "alpha", "--repo", repo},
-		{"rename", "--tier", "private", "--from", "alpha", "--to", "beta", "--repo", repo},
-	} {
-		code, out := c3po(args...)
-		if code != 2 || !strings.Contains(out, "only save writes the private skill store") || calls(t, log) != nil {
-			t.Fatalf("%v: %d %s", args, code, out)
-		}
-	}
-	if run(t, repo, "git", "status", "--porcelain") != "" || run(t, repo, "git", "rev-parse", "HEAD") != head {
-		t.Fatal("the checkout changed")
-	}
-}
-
 // With C3PO_ACTOR=agent every subcommand refuses and nothing is written.
 func TestAnAgentIsRefusedEverySubcommand(t *testing.T) {
 	repo, remote := checkout(t)
@@ -160,7 +140,7 @@ func TestPromoteShowsTheDiffFirst(t *testing.T) {
 	if code != 0 || run(t, "", "git", "--git-dir", remote, "log", "-1", "--format=%s", "main") != "Promote gamma" {
 		t.Fatalf("apply %d %s", code, out)
 	}
-	if code, out := c3po("promote", "--name", "delta", "--repo", repo); code != 2 || !strings.Contains(out, "promote does not read it") {
+	if code, out := c3po("promote", "--name", "delta", "--repo", repo); code != 2 || !strings.Contains(out, "promote does not read the private skill store") {
 		t.Fatalf("promote without --path %d %s", code, out)
 	}
 }

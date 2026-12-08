@@ -21,9 +21,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// fakeNebula logs its arguments and serves s3 list, make bucket, put, and
-// delete from S3_ROOT. A put into a missing bucket fails, as nebula's does.
-// FAIL_PUT makes every put fail.
+// fakeNebula logs its arguments and serves s3 list, make bucket, put, get,
+// copy, and delete from S3_ROOT. A put into a missing bucket fails, as
+// nebula's does. FAIL_PUT makes every put fail.
 func fakeNebula(log string, args []string) int {
 	f, err := os.OpenFile(log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err == nil {
@@ -58,6 +58,22 @@ func fakeNebula(log string, args []string) int {
 			err = os.WriteFile(dst, body, 0o600)
 		}
 		return report(err, "put "+args[3])
+	case "get":
+		body, err := os.ReadFile(filepath.Join(root, key(args[2])))
+		if err == nil {
+			err = os.WriteFile(args[3], body, 0o600)
+		}
+		return report(err, "get "+args[2])
+	case "copy":
+		body, err := os.ReadFile(filepath.Join(root, key(args[2])))
+		dst := filepath.Join(root, key(args[3]))
+		if err == nil {
+			err = os.MkdirAll(filepath.Dir(dst), 0o700)
+		}
+		if err == nil {
+			err = os.WriteFile(dst, body, 0o600)
+		}
+		return report(err, "copy "+args[2]+" "+args[3])
 	case "delete":
 		return report(os.Remove(filepath.Join(root, key(args[2]))), "delete "+args[2])
 	}
@@ -139,19 +155,18 @@ func objects(t *testing.T, root string) map[string]string {
 	return got
 }
 
-// A private save makes the missing bucket, puts each file at
-// private/<name>/<path>, and leaves the checkout alone.
-func TestAPrivateSavePutsEachFileInNebulaS3(t *testing.T) {
+// A private save makes the missing bucket, puts SKILL.md at
+// private/<name>/SKILL.md, and leaves the checkout alone.
+func TestAPrivateSavePutsSKILLmdInNebulaS3(t *testing.T) {
 	repo, remote := checkout(t)
 	root, log := store(t)
 	head := run(t, repo, "git", "rev-parse", "HEAD")
 	dir := draft(t, "notes", "---\nname: notes\n---\nKeep notes.\n")
-	write(t, filepath.Join(dir, "refs", "a.md"), "a\n")
 	code, out := c3po("save", "--tier", "private", "--name", "notes", "--path", dir, "--repo", repo)
-	if code != 0 || !strings.Contains(out, "put s3://skills/private/notes/SKILL.md") || !strings.Contains(out, "put s3://skills/private/notes/refs/a.md") {
+	if code != 0 || !strings.Contains(out, "put s3://skills/private/notes/SKILL.md") {
 		t.Fatalf("%d %s", code, out)
 	}
-	want := map[string]string{"private/notes/SKILL.md": "---\nname: notes\n---\nKeep notes.\n", "private/notes/refs/a.md": "a\n"}
+	want := map[string]string{"private/notes/SKILL.md": "---\nname: notes\n---\nKeep notes.\n"}
 	if got := objects(t, root); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("objects %v", got)
 	}
@@ -166,25 +181,23 @@ func TestAPrivateSavePutsEachFileInNebulaS3(t *testing.T) {
 }
 
 // A second save needs no --repo, does not make the bucket again, replaces
-// the bytes, and deletes an object whose file is gone. Another skill's
-// objects, even one whose name starts the same, stay.
+// the bytes, and deletes any other object under the skill's prefix, as a
+// skill saved before it was one file has. Another skill's objects, even one
+// whose name starts the same, stay.
 func TestASecondPrivateSaveReplacesTheSkill(t *testing.T) {
 	root, log := store(t)
 	write(t, filepath.Join(root, privateBucket, "private", "notes-old", "SKILL.md"), "other\n")
+	write(t, filepath.Join(root, privateBucket, "private", "notes", "runbooks", "gone.md"), "gone\n")
 	dir := draft(t, "notes", "v1\n")
-	write(t, filepath.Join(dir, "gone.md"), "gone\n")
 	if code, out := c3po("save", "--tier", "private", "--name", "notes", "--path", dir); code != 0 {
 		t.Fatalf("%d %s", code, out)
-	}
-	if err := os.Remove(filepath.Join(dir, "gone.md")); err != nil {
-		t.Fatal(err)
 	}
 	write(t, filepath.Join(dir, "SKILL.md"), "v2\n")
 	if err := os.Remove(log); err != nil {
 		t.Fatal(err)
 	}
 	code, out := c3po("save", "--tier", "private", "--name", "notes", "--path", dir)
-	if code != 0 || !strings.Contains(out, "delete s3://skills/private/notes/gone.md") {
+	if code != 0 {
 		t.Fatalf("%d %s", code, out)
 	}
 	want := map[string]string{"private/notes/SKILL.md": "v2\n", "private/notes-old/SKILL.md": "other\n"}
@@ -198,18 +211,35 @@ func TestASecondPrivateSaveReplacesTheSkill(t *testing.T) {
 	}
 }
 
-// A file name nebula s3 would refuse stops the save before any put, and a
-// failed put is reported with nebula's words.
-func TestAPrivateSaveThatCannotPutFails(t *testing.T) {
+// A private skill is one file: a directory holding anything beside
+// SKILL.md, or no SKILL.md, is refused before nebula runs.
+func TestAPrivateSaveRefusesASecondFile(t *testing.T) {
 	root, log := store(t)
-	dir := draft(t, "notes", "n\n")
-	write(t, filepath.Join(dir, "bad name.md"), "b\n")
-	code, out := c3po("save", "--tier", "private", "--name", "notes", "--path", dir)
-	if code != 1 || !strings.Contains(out, "bad name.md cannot be an object key") || calls(t, log) != nil {
-		t.Fatalf("%d %s %q", code, out, calls(t, log))
+	extra := draft(t, "notes", "n\n")
+	write(t, filepath.Join(extra, "other.md"), "o\n")
+	nested := draft(t, "notes", "n\n")
+	write(t, filepath.Join(nested, "runbooks", "a.md"), "a\n")
+	empty := t.TempDir()
+	for dir, want := range map[string]string{
+		extra:  "also holds other.md",
+		nested: "also holds runbooks",
+		empty:  "holds no SKILL.md",
+	} {
+		code, out := c3po("save", "--tier", "private", "--name", "notes", "--path", dir)
+		if code != 1 || !strings.Contains(out, want) || calls(t, log) != nil {
+			t.Fatalf("%s: %d %s %q", dir, code, out, calls(t, log))
+		}
 	}
+	if got := objects(t, root); len(got) != 0 {
+		t.Fatalf("objects %v", got)
+	}
+}
+
+// A failed put is reported with nebula's words.
+func TestAPrivateSaveThatCannotPutFails(t *testing.T) {
+	root, _ := store(t)
 	t.Setenv("FAIL_PUT", "1")
-	code, out = c3po("save", "--tier", "private", "--name", "notes", "--path", draft(t, "notes", "n\n"))
+	code, out := c3po("save", "--tier", "private", "--name", "notes", "--path", draft(t, "notes", "n\n"))
 	if code != 1 || !strings.Contains(out, "nebula s3 put") || !strings.Contains(out, "put refused") {
 		t.Fatalf("%d %s", code, out)
 	}
@@ -218,24 +248,106 @@ func TestAPrivateSaveThatCannotPutFails(t *testing.T) {
 	}
 }
 
-// A test binary without S3_ROOT never runs nebula, so no test reaches the
-// live host.
-func TestAPrivateSaveInATestNeedsS3Root(t *testing.T) {
-	_, log := store(t)
-	t.Setenv("S3_ROOT", "")
-	code, out := c3po("save", "--tier", "private", "--name", "notes", "--path", draft(t, "notes", "n\n"))
-	if code != 1 || !strings.Contains(out, "only with S3_ROOT set") || calls(t, log) != nil {
-		t.Fatalf("%d %s %q", code, out, calls(t, log))
+// list prints one name per line, get writes the one SKILL.md, rename
+// copies the object and deletes the old one, and remove deletes it. None
+// of them touches the checkout.
+func TestPrivateListGetRenameRemove(t *testing.T) {
+	repo, _ := checkout(t)
+	root, _ := store(t)
+	head := run(t, repo, "git", "rev-parse", "HEAD")
+	if code, out := c3po("list", "--tier", "private"); code != 0 || out != "" {
+		t.Fatalf("list with no bucket %d %q", code, out)
+	}
+	for _, name := range []string{"beta", "alpha"} {
+		if code, out := c3po("save", "--tier", "private", "--name", name, "--path", draft(t, name, name+" body\n")); code != 0 {
+			t.Fatalf("%d %s", code, out)
+		}
+	}
+	write(t, filepath.Join(root, privateBucket, "private", "loose", "notes.md"), "no SKILL.md\n")
+	if code, out := c3po("list", "--tier", "private"); code != 0 || out != "alpha\nbeta\n" {
+		t.Fatalf("list %d %q", code, out)
+	}
+	file := filepath.Join(t.TempDir(), "SKILL.md")
+	if code, out := c3po("get", "--tier", "private", "--name", "alpha", "--path", file); code != 0 {
+		t.Fatalf("get %d %s", code, out)
+	}
+	if body, _ := os.ReadFile(file); string(body) != "alpha body\n" {
+		t.Fatalf("get wrote %q", body)
+	}
+	if code, out := c3po("rename", "--tier", "private", "--from", "alpha", "--to", "beta", "--repo", repo); code != 1 || !strings.Contains(out, "beta already exists") {
+		t.Fatalf("rename onto a taken name %d %s", code, out)
+	}
+	if code, out := c3po("rename", "--tier", "private", "--from", "alpha", "--to", "gamma", "--repo", repo); code != 0 {
+		t.Fatalf("rename %d %s", code, out)
+	}
+	if code, out := c3po("remove", "--tier", "private", "--name", "beta", "--repo", repo); code != 0 {
+		t.Fatalf("remove %d %s", code, out)
+	}
+	want := map[string]string{"private/gamma/SKILL.md": "alpha body\n", "private/loose/notes.md": "no SKILL.md\n"}
+	if got := objects(t, root); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("objects %v", got)
+	}
+	for _, args := range [][]string{
+		{"get", "--tier", "private", "--name", "beta", "--path", file},
+		{"remove", "--tier", "private", "--name", "beta"},
+		{"rename", "--tier", "private", "--from", "beta", "--to", "delta"},
+	} {
+		if code, out := c3po(args...); code != 1 || !strings.Contains(out, "there is no private skill beta") {
+			t.Fatalf("%v: %d %s", args, code, out)
+		}
+	}
+	if run(t, repo, "git", "status", "--porcelain") != "" || run(t, repo, "git", "rev-parse", "HEAD") != head {
+		t.Fatal("the checkout changed")
 	}
 }
 
-// An agent's private save is refused before nebula runs.
-func TestAnAgentCannotSaveAPrivateSkill(t *testing.T) {
+// list and get read only the private tier and exit 2 for public.
+func TestListAndGetAreOnlyPrivate(t *testing.T) {
+	_, log := store(t)
+	for _, args := range [][]string{
+		{"list", "--tier", "public"},
+		{"get", "--tier", "public", "--name", "alpha", "--path", filepath.Join(t.TempDir(), "SKILL.md")},
+	} {
+		if code, out := c3po(args...); code != 2 || !strings.Contains(out, "read only --tier private") || calls(t, log) != nil {
+			t.Fatalf("%v: %d %s", args, code, out)
+		}
+	}
+}
+
+// A test binary without S3_ROOT never runs nebula, so no test reaches the
+// live host.
+func TestAPrivateSkillInATestNeedsS3Root(t *testing.T) {
+	_, log := store(t)
+	t.Setenv("S3_ROOT", "")
+	for _, args := range [][]string{
+		{"save", "--tier", "private", "--name", "notes", "--path", draft(t, "notes", "n\n")},
+		{"list", "--tier", "private"},
+		{"get", "--tier", "private", "--name", "notes", "--path", filepath.Join(t.TempDir(), "SKILL.md")},
+		{"remove", "--tier", "private", "--name", "notes"},
+		{"rename", "--tier", "private", "--from", "notes", "--to", "other"},
+	} {
+		code, out := c3po(args...)
+		if code != 1 || !strings.Contains(out, "only with S3_ROOT set") || calls(t, log) != nil {
+			t.Fatalf("%v: %d %s %q", args, code, out, calls(t, log))
+		}
+	}
+}
+
+// An agent is refused every private subcommand before nebula runs.
+func TestAnAgentCannotReachAPrivateSkill(t *testing.T) {
 	root, log := store(t)
 	t.Setenv("C3PO_ACTOR", "agent")
-	code, out := c3po("save", "--tier", "private", "--name", "notes", "--path", draft(t, "notes", "n\n"))
-	if code == 0 || !strings.Contains(out, "an agent cannot write a skill") || calls(t, log) != nil {
-		t.Fatalf("%d %s %q", code, out, calls(t, log))
+	for _, args := range [][]string{
+		{"save", "--tier", "private", "--name", "notes", "--path", draft(t, "notes", "n\n")},
+		{"list", "--tier", "private"},
+		{"get", "--tier", "private", "--name", "notes", "--path", filepath.Join(t.TempDir(), "SKILL.md")},
+		{"remove", "--tier", "private", "--name", "notes"},
+		{"rename", "--tier", "private", "--from", "notes", "--to", "other"},
+	} {
+		code, out := c3po(args...)
+		if code == 0 || !strings.Contains(out, "an agent cannot write a skill") || calls(t, log) != nil {
+			t.Fatalf("%v: %d %s %q", args, code, out, calls(t, log))
+		}
 	}
 	if entries, _ := os.ReadDir(root); len(entries) != 0 {
 		t.Fatalf("the store holds %v", entries)

@@ -12,20 +12,32 @@ write a skill; r2d2 skills is the screen
   c3po skills save --tier public --name <name> --path <dir> --repo <checkout>
     write dir as the skill, commit Add or Update <name>, and push main
   c3po skills save --tier private --name <name> --path <dir>
-    put each file in dir at s3://skills/private/<name>/<file> with nebula s3
-  c3po skills remove --tier public|private --name <name> --repo <checkout>
+    put dir/SKILL.md at s3://skills/private/<name>/SKILL.md with nebula s3
+  c3po skills remove --tier public --name <name> --repo <checkout>
     remove the skill, commit Remove <name>, and push main
-  c3po skills rename --tier public|private --from <name> --to <new> --repo <checkout>
+  c3po skills remove --tier private --name <name>
+    delete s3://skills/private/<name>/SKILL.md
+  c3po skills rename --tier public --from <name> --to <new> --repo <checkout>
     rename the skill, commit Rename <name> to <new>, and push main
-  c3po skills promote --name <name> --repo <checkout> [--path <dir>] [--apply]
+  c3po skills rename --tier private --from <name> --to <new>
+    copy the private skill to <new> and delete <name>
+  c3po skills list --tier private
+    print the name of each private skill, one per line
+  c3po skills get --tier private --name <name> --path <file>
+    write the private skill's SKILL.md to file
+  c3po skills promote --name <name> --repo <checkout> --path <dir> [--apply]
     print the diff publishing a private skill would make; write only with --apply
 
 A commit holds only that skill's paths, as Ryan Gerard Wilson, and only main
-is pushed, never forced. A failed push keeps the commit. A private save
-makes the bucket when nebula s3 list does not name it, deletes the skill's
-objects dir no longer has, and never reads or writes the checkout; remove and
-rename of a private skill exit 2. An agent caller (C3PO_ACTOR=agent) is
-refused every subcommand and nothing is written.
+is pushed, never forced. A failed push keeps the commit.
+
+A private skill is one file. save takes a directory whose only file is
+SKILL.md; any other file is an error and nothing is put. save makes the
+bucket when nebula s3 list does not name it and deletes any other object
+under the skill's prefix. A private write never reads or writes the
+checkout. list and get read only the private tier. promote reads the private
+skill from --path, not the store. An agent caller (C3PO_ACTOR=agent) is
+refused every subcommand and nothing is read or written.
 `
 
 // Run is c3po skills.
@@ -41,12 +53,16 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 	var res Result
 	switch args[0] {
+	case "list":
+		return list(r, stdout, stderr)
 	case "save":
 		res, err = Save(r)
 	case "remove":
 		res, err = Remove(r)
 	case "rename":
 		res, err = Rename(r)
+	case "get":
+		res, err = Get(r)
 	case "promote":
 		res, err = Promote(r, stdout)
 	default:
@@ -57,12 +73,24 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	return finish(res, err, args[0] == "promote" && !r.Apply, stdout, stderr)
 }
 
+// list prints each private skill's name on its own line.
+func list(r Request, stdout, stderr io.Writer) int {
+	names, err := List(r)
+	if err != nil {
+		return finish(Result{}, err, false, stdout, stderr)
+	}
+	for _, name := range names {
+		fmt.Fprintln(stdout, name)
+	}
+	return 0
+}
+
 func finish(res Result, err error, preview bool, stdout, stderr io.Writer) int {
 	for _, line := range res.Objects {
 		fmt.Fprintln(stdout, line)
 	}
 	switch {
-	case errors.Is(err, ErrPrivateStore):
+	case errors.Is(err, ErrPrivateStore), errors.Is(err, ErrPrivateOnly):
 		fmt.Fprintln(stderr, "c3po skills:", err)
 		return 2
 	case err != nil:
