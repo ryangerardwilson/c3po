@@ -78,6 +78,8 @@ func (b *Broker) handler(s *Session) brokerwire.Handler {
 			return b.lease(s, req.Args, stdout, stderr)
 		case "release":
 			return b.release(s, req.Args, stdout, stderr)
+		case "tesseract":
+			return b.tesseract(s, req, stdout, stderr)
 		}
 		fmt.Fprintf(stderr, "c3po: the broker does not do %q\n", req.Op)
 		return 2

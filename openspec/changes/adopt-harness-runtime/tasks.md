@@ -6,6 +6,7 @@
 - [x] 1.4 Native hooks fail early and name the c3po command
 - [x] 1.5 `GOWORK=off go test ./...`
 - [x] 1.6 Route `c3po ast create`, `append`, `delete`, `move`, and `apply` inside the sandbox to the broker on the same path as patch; the broker confines every named file to the worktree, runs only the requested operation, and records the hashes reconcile compares against
+- [x] 1.7 Route `tesseract set`, `register`, `unregister`, and `list`, `apply`, `snapshot`, and `restore desktop` inside the sandbox to the broker through a Session `tesseract` shim; the broker runs them outside with the operator's HOME, XDG_RUNTIME_DIR, and SSH agent, records a run Step, and refuses any other tesseract command; tests use a fake tesseract on PATH
 
 ## 2. Sessions
 

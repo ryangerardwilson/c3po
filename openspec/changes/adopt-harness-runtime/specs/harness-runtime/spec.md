@@ -90,6 +90,39 @@ The tmux socket, the systemd user bus, D-Bus, the Docker socket, the SSH agent, 
 - **WHEN** it looks for `SSH_AUTH_SOCK`, the systemd user bus, D-Bus, or the Docker socket
 - **THEN** none SHALL be reachable
 
+### Requirement: Tesseract desktop commands are broker requests
+
+Inside a Session, `tesseract set`, `register`, `unregister`, `list desktop`, `apply desktop`, `snapshot desktop`, and `restore desktop` SHALL be requests to the broker. Each Session SHALL have a `tesseract` shim first on its agent's PATH, in a directory the agent cannot write, so the agent types the same `tesseract` command. The broker SHALL run that tesseract command outside the sandbox with the operator's environment, including HOME, XDG_RUNTIME_DIR, and the SSH agent, in the directory the request came from, and SHALL return its output and exit status. It writes the live files under the operator's `~/.config/hypr` and the desktop record under `$XDG_RUNTIME_DIR`, not the Session's worktree. The broker SHALL record each request as a run Step and MUST refuse, and record as refused, any other tesseract command. Any other tesseract command SHALL run inside the sandbox. A desktop command with no broker MUST be refused without running tesseract. `~/.config/hypr`, the runtime directory, `.ssh`, and the SSH agent MUST stay unwritable or hidden inside the sandbox.
+
+#### Scenario: apply desktop lands on the live files
+
+- **GIVEN** an agent running inside a sandbox
+- **WHEN** it runs `tesseract apply desktop`
+- **THEN** the broker SHALL run it outside the sandbox with the operator's HOME, XDG_RUNTIME_DIR, and SSH agent
+- **AND** the agent SHALL get its output and exit status
+- **AND** the Session's worktree SHALL be unchanged
+- **AND** the broker SHALL record a run Step
+
+#### Scenario: A direct write of the live Hypr files still fails
+
+- **GIVEN** an agent running inside a sandbox
+- **WHEN** it writes `~/.config/hypr/hyprland.lua` or runs the tesseract binary by its path
+- **THEN** the write MUST fail
+- **AND** the file MUST be unchanged
+
+#### Scenario: Another tesseract command stays inside
+
+- **GIVEN** an agent running inside a sandbox
+- **WHEN** it runs `tesseract space list`
+- **THEN** tesseract SHALL run inside the sandbox
+- **AND** the broker SHALL record no Step
+
+#### Scenario: No broker, no desktop command
+
+- **GIVEN** an agent running inside a sandbox without `C3PO_BROKER`
+- **WHEN** it runs `tesseract apply desktop`
+- **THEN** the command MUST fail without running tesseract
+
 ### Requirement: The broker reconciles a Session on exit
 
 When the agent exits, the broker SHALL compare the hash of each file in the Session's worktree with the last hash the broker recorded for it. A file whose hash differs from the last hash the broker recorded SHALL be reported as a bypass. The broker SHALL then run the Session's closing checks and close the Session.

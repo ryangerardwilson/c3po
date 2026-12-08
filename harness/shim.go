@@ -23,17 +23,22 @@ func WriteShims(dir, c3po string) error {
 		return err
 	}
 	for _, name := range shimNames {
-		body := fmt.Sprintf("#!/bin/sh\n%s: %s runs c3po %s\nexec %s %s \"$@\"\n", shimMarker, name, name, shellQuote(c3po), name)
-		path := filepath.Join(dir, name)
-		tmp := path + ".tmp"
-		if err := os.WriteFile(tmp, []byte(body), 0o755); err != nil {
-			return err
-		}
-		if err := os.Rename(tmp, path); err != nil {
+		if err := writeShim(dir, name, c3po, name); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// writeShim writes dir/name, which runs c3po command with its arguments.
+func writeShim(dir, name, c3po, command string) error {
+	body := fmt.Sprintf("#!/bin/sh\n%s: %s runs c3po %s\nexec %s %s \"$@\"\n", shimMarker, name, command, shellQuote(c3po), command)
+	path := filepath.Join(dir, name)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(body), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 func shellQuote(s string) string {

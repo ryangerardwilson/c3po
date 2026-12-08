@@ -167,7 +167,9 @@ start an agent inside the harness
   the broker, the only writer of that worktree. The agent runs under
   Landlock: the worktree is read-only, secrets and escape sockets are
   hidden, and c3po ast patch, create, append, delete, move, and apply go
-  through the broker. Before Grok starts,
+  through the broker, and so do tesseract set, register, unregister, and
+  list, apply, snapshot, and restore desktop, which the broker runs
+  outside the sandbox. Before Grok starts,
   the launcher records that worktree in ~/.grok/trusted_folders.toml.
   Credentials come from
   nebula crypt load <vault> ([agents.<name>] vault in the harness config).

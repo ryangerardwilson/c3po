@@ -103,7 +103,8 @@ var strippedEnv = []string{
 
 // agentEnv is base without escape sockets, the token, or any agent's
 // credentials, plus the Session's variables and this agent's credentials.
-// Temporary files and caches go to the scratch and build directories.
+// Temporary files and caches go to the scratch and build directories, and
+// the Session's shims come first on PATH.
 func (s *Session) agentEnv(base, strip, creds []string) []string {
 	drop := map[string]bool{}
 	for _, list := range [][]string{strippedEnv, tokenVars, strip} {
@@ -111,12 +112,16 @@ func (s *Session) agentEnv(base, strip, creds []string) []string {
 			drop[name] = true
 		}
 	}
-	for _, name := range []string{brokerwire.SessionEnv, brokerwire.SocketEnv, "C3PO_ACTOR", "TMPDIR", "XDG_CACHE_HOME", "GOCACHE"} {
+	for _, name := range []string{brokerwire.SessionEnv, brokerwire.SocketEnv, "C3PO_ACTOR", "TMPDIR", "XDG_CACHE_HOME", "GOCACHE", "PATH"} {
 		drop[name] = true
 	}
+	path := s.bin()
 	var out []string
 	for _, kv := range base {
-		name, _, _ := strings.Cut(kv, "=")
+		name, value, _ := strings.Cut(kv, "=")
+		if name == "PATH" && value != "" {
+			path += ":" + value
+		}
 		if !drop[name] {
 			out = append(out, kv)
 		}
@@ -125,6 +130,7 @@ func (s *Session) agentEnv(base, strip, creds []string) []string {
 		brokerwire.SessionEnv+"="+s.ID,
 		brokerwire.SocketEnv+"="+s.Socket,
 		"C3PO_ACTOR=agent",
+		"PATH="+path,
 		"TMPDIR="+filepath.Join(s.Scratch, "tmp"),
 		"XDG_CACHE_HOME="+filepath.Join(s.Build, "cache"),
 		"GOCACHE="+filepath.Join(s.Build, "go-build"),

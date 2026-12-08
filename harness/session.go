@@ -77,6 +77,9 @@ func (b *Broker) open(o openSpec) (*Session, error) {
 	if err := s.makeDirs(); err != nil {
 		return nil, err
 	}
+	if err := writeShim(s.bin(), "tesseract", b.Self, "harness tesseract"); err != nil {
+		return nil, err
+	}
 	if _, err := git(s.Repo, "worktree", "add", "--quiet", "-b", s.Branch, s.Worktree, s.Base); err != nil {
 		return nil, err
 	}
@@ -89,8 +92,14 @@ func (b *Broker) open(o openSpec) (*Session, error) {
 	return s, insertSession(s)
 }
 
+// bin holds the Session's shims, first on its agent's PATH. It sits beside
+// the scratch directory, so the agent cannot write it.
+func (s *Session) bin() string {
+	return filepath.Join(filepath.Dir(s.Scratch), "bin")
+}
+
 func (s *Session) makeDirs() error {
-	for _, dir := range []string{filepath.Dir(s.Worktree), filepath.Join(s.Scratch, "tmp"), s.Build, filepath.Dir(s.Socket)} {
+	for _, dir := range []string{filepath.Dir(s.Worktree), filepath.Join(s.Scratch, "tmp"), s.Build, s.bin(), filepath.Dir(s.Socket)} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return err
 		}
