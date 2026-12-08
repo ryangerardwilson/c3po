@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/ryangerardwilson/c3po/ast"
@@ -67,8 +68,8 @@ func (b *Broker) stop(s *Session) {
 func (b *Broker) handler(s *Session) brokerwire.Handler {
 	return func(req brokerwire.Request, stdout, stderr io.Writer) int {
 		switch req.Op {
-		case "patch":
-			return b.patch(s, req, stdout, stderr)
+		case "patch", "create", "append", "delete", "move", "apply":
+			return b.write(s, req, stdout, stderr)
 		case "spawn":
 			return b.spawn(s, req, stdout, stderr)
 		case "merge":
@@ -83,52 +84,82 @@ func (b *Broker) handler(s *Session) brokerwire.Handler {
 	}
 }
 
-// patch runs c3po ast patch for the Session with the same output and exit
-// status it has outside a sandbox. The broker writes only inside the
-// Session's worktree, and records the request as an edit Step.
-func (b *Broker) patch(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
+// write runs one c3po ast write command (patch, create, append, delete,
+// move, or apply) for the Session with the same output and exit status it
+// has outside a sandbox. The request's Op is the only command it runs. The
+// broker writes only inside the Session's worktree, and records the request
+// as a Step: delete for a delete, edit for the rest.
+func (b *Broker) write(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	var target, refusal string
+	var targets []string
+	var refusal string
 	confine := func(path, expectHash string) error {
-		target = path
+		targets = append(targets, path)
 		if !within(s.Worktree, path) {
 			refusal = "worktree"
 			return fmt.Errorf("%s is outside this Session's worktree %s; the broker writes only there", path, s.Worktree)
 		}
-		if fileHash(path) != expectHash {
+		if refusal == "" && fileHash(path) != expectHash {
 			refusal = "hash"
 		}
 		return nil
 	}
-	code := ast.ServePatch(req.Args, req.Dir, bytes.NewReader(req.Stdin), confine, stdout, stderr)
-	if err := b.recordPatch(s, target, refusal, code); err != nil {
+	code := ast.Serve(req.Op, req.Args, req.Dir, bytes.NewReader(req.Stdin), confine, stdout, stderr)
+	written := code == 0 && !hasArg(req.Args, "--dry-run")
+	if err := b.recordWrite(s, req.Op, targets, refusal, code, written); err != nil {
 		fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
 	}
 	return code
 }
 
-// recordPatch writes the edit Step. A written file's new hash becomes the
-// last hash the broker recorded for it.
-func (b *Broker) recordPatch(s *Session, target, refusal string, code int) error {
-	rel := target
-	if r, err := filepath.Rel(s.Worktree, target); err == nil && within(s.Worktree, target) {
-		rel = r
+// recordWrite writes the request's Step. When the command wrote, each file
+// it named gets its hash now as the last hash the broker recorded: the new
+// bytes, or "" for a file a delete or move took away. A refusal the broker
+// did not make itself is named for the command.
+func (b *Broker) recordWrite(s *Session, op string, targets []string, refusal string, code int, written bool) error {
+	action := "edit"
+	if op == "delete" {
+		action = "delete"
 	}
+	rels := make([]string, len(targets))
+	for i, target := range targets {
+		rels[i] = target
+		if r, err := filepath.Rel(s.Worktree, target); err == nil && within(s.Worktree, target) {
+			rels[i] = r
+		}
+	}
+	detail := strings.Join(rels, ", ")
 	if code == 0 {
 		checks := []Check{{Name: "worktree", Result: "allowed"}, {Name: "hash", Result: "passed"}, {Name: "cc_gate", Result: "passed"}}
-		if err := recordStep(s.ID, "edit", "executed", rel, checks); err != nil {
+		if err := recordStep(s.ID, action, "executed", detail, checks); err != nil {
 			return err
 		}
-		return recordFiles(s.ID, map[string]string{rel: fileHash(target)})
+		if !written {
+			return nil
+		}
+		hashes := map[string]string{}
+		for i, target := range targets {
+			hashes[rels[i]] = fileHash(target)
+		}
+		return recordFiles(s.ID, hashes)
 	}
 	switch {
-	case target == "":
+	case len(targets) == 0:
 		refusal = "usage"
 	case refusal == "":
-		refusal = "patch"
+		refusal = op
 	}
-	return refuseStep(s.ID, "edit", rel, refusal, fmt.Sprintf("exit %d", code))
+	return refuseStep(s.ID, action, detail, refusal, fmt.Sprintf("exit %d", code))
+}
+
+func hasArg(args []string, want string) bool {
+	for _, a := range args {
+		if a == want {
+			return true
+		}
+	}
+	return false
 }
 
 // confined is the command that runs argv inside the Session's sandbox, in

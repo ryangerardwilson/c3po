@@ -23,7 +23,7 @@ func TestTwoSessionsDoNotShareATree(t *testing.T) {
 	file := filepath.Join(a.Worktree, "a.txt")
 	var out, errb bytes.Buffer
 	req := brokerwire.Request{Op: "patch", Dir: a.Worktree, Args: []string{"patch", "a.txt", "--expect-hash", fileHash(file), "--old", "one", "--new", "ONE"}}
-	if code := w.broker.patch(a, req, &out, &errb); code != 0 {
+	if code := w.broker.write(a, req, &out, &errb); code != 0 {
 		t.Fatalf("exit %d %s", code, errb.String())
 	}
 	if readFile(t, filepath.Join(b.Worktree, "a.txt")) != "one\n" || readFile(t, filepath.Join(w.repo, "a.txt")) != "one\n" {
@@ -32,7 +32,7 @@ func TestTwoSessionsDoNotShareATree(t *testing.T) {
 	other := filepath.Join(b.Worktree, "a.txt")
 	errb.Reset()
 	req = brokerwire.Request{Op: "patch", Dir: a.Worktree, Args: []string{"patch", other, "--expect-hash", fileHash(other), "--old", "one", "--new", "X"}}
-	if code := w.broker.patch(a, req, &out, &errb); code != 1 || readFile(t, other) != "one\n" {
+	if code := w.broker.write(a, req, &out, &errb); code != 1 || readFile(t, other) != "one\n" {
 		t.Fatalf("a's broker wrote b's worktree: %d %s", code, errb.String())
 	}
 }
@@ -45,7 +45,7 @@ func TestCloseReportsABypass(t *testing.T) {
 	file := filepath.Join(s.Worktree, "a.txt")
 	var out, errb bytes.Buffer
 	req := brokerwire.Request{Op: "patch", Dir: s.Worktree, Args: []string{"patch", "a.txt", "--expect-hash", fileHash(file), "--old", "one", "--new", "ONE"}}
-	if code := w.broker.patch(s, req, &out, &errb); code != 0 {
+	if code := w.broker.write(s, req, &out, &errb); code != 0 {
 		t.Fatalf("exit %d %s", code, errb.String())
 	}
 	clean, err := w.broker.close(s)

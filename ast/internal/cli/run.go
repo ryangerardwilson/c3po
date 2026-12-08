@@ -48,15 +48,35 @@ type Runner struct {
 	LoadConfig   func() (config.Config, string, error)
 	RootOverride string
 	Refresh      bool
-	// Broker is the harness broker socket. When it is set, patch is a
-	// request to the broker and this process writes nothing.
+	// Broker is the harness broker socket. When it is set, each write
+	// command in Brokered is a request to the broker and this process
+	// writes nothing.
 	Broker string
-	// Confine sees the file a patch names and the hash the caller expects
-	// before anything is written. An error refuses the patch. The broker
-	// sets it to keep a patch inside the Session's worktree.
+	// Confine sees each file a write command names and the hash the caller
+	// expects of it ("" for a file that must be absent) before anything is
+	// written. An error refuses the command. The broker sets it to keep a
+	// write inside the Session's worktree.
 	Confine func(path, expectHash string) error
 	// Only, when set, is the one command this runner accepts.
 	Only string
+}
+
+// Brokered reports whether cmd is a write command that a harness sandbox
+// sends to its broker.
+func Brokered(cmd string) bool {
+	switch cmd {
+	case "patch", "create", "append", "delete", "move", "apply":
+		return true
+	}
+	return false
+}
+
+// confine runs Confine, when it is set, on one file a write names.
+func (r Runner) confine(abs, expectHash string) error {
+	if r.Confine == nil {
+		return nil
+	}
+	return r.Confine(abs, expectHash)
 }
 
 func NewRunner(out, errOut io.Writer) Runner {
@@ -101,8 +121,8 @@ func (r Runner) Run(args []string) int {
 	if r.Only != "" && cmd != r.Only {
 		return r.usage(fmt.Sprintf("only c3po ast %s is accepted here, not %q", r.Only, cmd))
 	}
-	if cmd == "patch" && r.Broker != "" {
-		return r.forward(all)
+	if r.Broker != "" && Brokered(cmd) {
+		return r.forward(cmd, all)
 	}
 	err, ok := r.dispatchInspect(cmd, rest)
 	if !ok {
@@ -875,6 +895,9 @@ func (r Runner) cmdCreate(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := r.confine(abs, ""); err != nil {
+		return err
+	}
 	var content []byte
 	if stdin {
 		content, err = files.ReadStdin(r.In)
@@ -909,6 +932,9 @@ func (r Runner) cmdAppend(args []string) error {
 	}
 	abs, err := r.resolve(wsRoot, path)
 	if err != nil {
+		return err
+	}
+	if err := r.confine(abs, hash); err != nil {
 		return err
 	}
 	var content []byte
@@ -963,10 +989,8 @@ func (r Runner) cmdPatch(args []string) error {
 	if err != nil {
 		return err
 	}
-	if r.Confine != nil {
-		if err := r.Confine(abs, expectHash); err != nil {
-			return err
-		}
+	if err := r.confine(abs, expectHash); err != nil {
+		return err
 	}
 	ops, err := r.patchOps(patchSource{
 		old: old, new: newText, oldFile: oldFile, newFile: newFile, opsFile: opsFile, stdin: stdin, all: all,
@@ -1143,7 +1167,8 @@ func (r Runner) cmdApply(args []string) error {
 
 // applyWorkspace picks the root an apply works in. An absolute first path
 // resolves its own repository as patch does, so a path a hook reason prints
-// works with both. Every path is then checked as patch checks its one path.
+// works with both. Every path is confined with the hash its change expects
+// ("" for a move's destination), then checked as patch checks its one path.
 func (r Runner) applyWorkspace(changes []files.FileChange) (config.Config, string, error) {
 	first := ""
 	if len(changes) > 0 {
@@ -1154,9 +1179,16 @@ func (r Runner) applyWorkspace(changes []files.FileChange) (config.Config, strin
 		return cfg, "", err
 	}
 	for i, ch := range changes {
-		for _, p := range []string{ch.Path, ch.To} {
+		for j, p := range []string{ch.Path, ch.To} {
 			if p == "" {
 				continue
+			}
+			expect := ch.ExpectHash
+			if j == 1 {
+				expect = ""
+			}
+			if err := r.confine(absoluteFrom(wsRoot, p), expect); err != nil {
+				return cfg, "", fmt.Errorf("change %d: %w", i, err)
 			}
 			if _, err := r.resolve(wsRoot, p); err != nil {
 				return cfg, "", fmt.Errorf("change %d: %w", i, err)
@@ -1217,6 +1249,9 @@ func (r Runner) cmdDelete(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := r.confine(abs, expectHash); err != nil {
+		return err
+	}
 	pruned, err := files.DeleteExact(wsRoot, abs, expectHash, pruneEmpty)
 	if err != nil {
 		return err
@@ -1249,8 +1284,16 @@ func (r Runner) cmdMove(args []string) error {
 	if err != nil {
 		return err
 	}
-	for _, p := range args {
-		if _, err := r.resolve(wsRoot, p); err != nil {
+	for i, p := range args {
+		abs, err := r.resolve(wsRoot, p)
+		if err != nil {
+			return err
+		}
+		expect := expectHash
+		if i == 1 {
+			expect = ""
+		}
+		if err := r.confine(abs, expect); err != nil {
 			return err
 		}
 	}

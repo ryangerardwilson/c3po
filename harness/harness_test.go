@@ -2,6 +2,7 @@ package harness
 
 import (
 	"bytes"
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/ryangerardwilson/c3po/ast"
 	"github.com/ryangerardwilson/c3po/harness/internal/landlock"
+	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 	"github.com/ryangerardwilson/c3po/skills"
 )
 
@@ -310,4 +312,197 @@ func TestPatchOutsideASandboxIsUnchanged(t *testing.T) {
 	if readFile(t, file) != "ONE\n" {
 		t.Fatal("not written")
 	}
+}
+
+// create, append, delete, move, and apply inside the sandbox are requests to
+// the broker too. A relative --from-file is read from the caller's
+// directory, and stdin travels with the request.
+func TestCreateLandsThroughTheBroker(t *testing.T) {
+	needLandlock(t)
+	w := newWorld(t)
+	s := w.session()
+	writeFile(t, filepath.Join(s.Scratch, "src.txt"), "fresh\n")
+	file := filepath.Join(s.Worktree, "sub", "new.txt")
+	out, code := w.inside(s, s.Scratch, w.broker.Self, "ast", "create", file, "--expect-absent", "--parents", "--from-file", "src.txt")
+	if code != 0 {
+		t.Fatalf("create exit %d: %s", code, out)
+	}
+	if got := readFile(t, file); got != "fresh\n" || !strings.Contains(out, fileHash(file)) {
+		t.Fatalf("file %q out %s", got, out)
+	}
+	recorded, _ := recordedFiles(s.ID)
+	if recorded["sub/new.txt"] != fileHash(file) {
+		t.Fatalf("recorded %v", recorded)
+	}
+	if n, err := countWhere("harness_step", "session_id = "+q(s.ID)+" AND action = 'edit' AND outcome = 'executed'"); err != nil || n != 1 {
+		t.Fatalf("executed steps %d %v", n, err)
+	}
+	if bypass, err := reconcile(s); err != nil || len(bypass) != 0 {
+		t.Fatalf("bypass %v %v", bypass, err)
+	}
+	// A file the broker did not create is a bypass.
+	writeFile(t, filepath.Join(s.Worktree, "stray.txt"), "x\n")
+	if bypass, _ := reconcile(s); len(bypass) != 1 || bypass[0] != "stray.txt" {
+		t.Fatalf("bypass %v", bypass)
+	}
+}
+
+// A create over an existing file is refused with its hash Check, as
+// --expect-absent refuses it outside.
+func TestCreateOverAFileIsRefusedByTheBroker(t *testing.T) {
+	needLandlock(t)
+	w := newWorld(t)
+	s := w.session()
+	writeFile(t, filepath.Join(s.Scratch, "src.txt"), "fresh\n")
+	file := filepath.Join(s.Worktree, "a.txt")
+	out, code := w.inside(s, s.Worktree, w.broker.Self, "ast", "create", "a.txt", "--expect-absent", "--from-file", filepath.Join(s.Scratch, "src.txt"))
+	if code != 1 || readFile(t, file) != "one\n" {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	checks, err := stepChecks(s.ID, "edit")
+	if err != nil || len(checks) != 1 || checks[0].Name != "hash" || checks[0].Result != "refused" {
+		t.Fatalf("checks %+v %v", checks, err)
+	}
+}
+
+// A create or an apply outside the Session's worktree is refused and
+// writes nothing.
+func TestBrokerRefusesWritesOutsideTheWorktree(t *testing.T) {
+	needLandlock(t)
+	w := newWorld(t)
+	s := w.session()
+	other := newRepo(t, map[string]string{"f.txt": "f\n"})
+	writeFile(t, filepath.Join(s.Scratch, "src.txt"), "fresh\n")
+	target := filepath.Join(other, "new.txt")
+	out, code := w.inside(s, s.Scratch, w.broker.Self, "ast", "create", target, "--expect-absent", "--from-file", "src.txt")
+	if code != 1 || !strings.Contains(out, "outside this Session's worktree") {
+		t.Fatalf("outside create exit %d: %s", code, out)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("outside file written: %v", err)
+	}
+	f := filepath.Join(other, "f.txt")
+	manifest := `{"files":[{"path":` + quote(filepath.Join(s.Worktree, "a.txt")) + `,"expect_hash":"` + fileHash(filepath.Join(s.Worktree, "a.txt")) + `","old":"one","new":"ONE"},` +
+		`{"path":` + quote(f) + `,"expect_hash":"` + fileHash(f) + `","old":"f","new":"F"}]}`
+	writeFile(t, filepath.Join(s.Scratch, "m.json"), manifest)
+	out, code = w.inside(s, s.Scratch, w.broker.Self, "ast", "apply", "--from-file", "m.json")
+	if code != 1 || readFile(t, f) != "f\n" || readFile(t, filepath.Join(s.Worktree, "a.txt")) != "one\n" {
+		t.Fatalf("outside apply exit %d: %s", code, out)
+	}
+	checks, err := stepChecks(s.ID, "edit")
+	if err != nil || len(checks) != 2 || checks[0].Name != "worktree" || checks[1].Name != "worktree" {
+		t.Fatalf("checks %+v %v", checks, err)
+	}
+}
+
+// With no broker to reach, create fails and writes nothing.
+func TestNoBrokerNoCreate(t *testing.T) {
+	needLandlock(t)
+	w := newWorld(t)
+	s := w.session()
+	w.broker.stop(s)
+	writeFile(t, filepath.Join(s.Scratch, "src.txt"), "fresh\n")
+	file := filepath.Join(s.Worktree, "new.txt")
+	out, code := w.inside(s, s.Scratch, w.broker.Self, "ast", "create", file, "--expect-absent", "--from-file", "src.txt")
+	if code == 0 || !strings.Contains(out, "cannot be reached") {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("file written: %v", err)
+	}
+	if entries, _ := filepath.Glob(filepath.Join(s.Worktree, ".rgw-ast-*")); len(entries) != 0 {
+		t.Fatalf("temp files left: %v", entries)
+	}
+}
+
+// append (with stdin), move, delete, and apply land through the broker,
+// and exit reconcile finds no bypass after them.
+func TestEveryWriteLandsThroughTheBroker(t *testing.T) {
+	needLandlock(t)
+	w := newWorld(t)
+	s := w.session()
+	a := filepath.Join(s.Worktree, "a.txt")
+	out, code := w.inside(s, s.Worktree, "sh", "-c", "printf 'two\\n' | "+w.broker.Self+" ast append a.txt --expect-hash "+fileHash(a)+" --stdin")
+	if code != 0 || readFile(t, a) != "one\ntwo\n" {
+		t.Fatalf("append exit %d: %s", code, out)
+	}
+	b := filepath.Join(s.Worktree, "b.txt")
+	out, code = w.inside(s, s.Worktree, w.broker.Self, "ast", "move", "b.txt", "c.txt", "--expect-hash", fileHash(b))
+	c := filepath.Join(s.Worktree, "c.txt")
+	if code != 0 || readFile(t, c) != "b\n" {
+		t.Fatalf("move exit %d: %s", code, out)
+	}
+	if _, err := os.Stat(b); !os.IsNotExist(err) {
+		t.Fatalf("move left the source: %v", err)
+	}
+	out, code = w.inside(s, s.Worktree, w.broker.Self, "ast", "delete", "c.txt", "--expect-hash", fileHash(c))
+	if code != 0 {
+		t.Fatalf("delete exit %d: %s", code, out)
+	}
+	if _, err := os.Stat(c); !os.IsNotExist(err) {
+		t.Fatalf("delete left the file: %v", err)
+	}
+	manifest := `{"files":[{"path":` + quote(a) + `,"expect_hash":"` + fileHash(a) + `","old":"two","new":"TWO"},` +
+		`{"path":` + quote(filepath.Join(s.Worktree, "d.txt")) + `,"op":"create","new":"d\n"}]}`
+	writeFile(t, filepath.Join(s.Scratch, "m.json"), manifest)
+	out, code = w.inside(s, s.Scratch, w.broker.Self, "ast", "apply", "--from-file", "m.json")
+	if code != 0 || readFile(t, a) != "one\nTWO\n" || readFile(t, filepath.Join(s.Worktree, "d.txt")) != "d\n" {
+		t.Fatalf("apply exit %d: %s", code, out)
+	}
+	recorded, _ := recordedFiles(s.ID)
+	want := map[string]string{"a.txt": fileHash(a), "b.txt": "", "c.txt": "", "d.txt": fileHash(filepath.Join(s.Worktree, "d.txt"))}
+	for p, h := range want {
+		if got, ok := recorded[p]; !ok || got != h {
+			t.Fatalf("recorded %s = %q, want %q (%v)", p, got, h, recorded)
+		}
+	}
+	if n, err := countWhere("harness_step", "session_id = "+q(s.ID)+" AND action = 'delete' AND outcome = 'executed'"); err != nil || n != 1 {
+		t.Fatalf("delete steps %d %v", n, err)
+	}
+	if bypass, err := reconcile(s); err != nil || len(bypass) != 0 {
+		t.Fatalf("bypass %v %v", bypass, err)
+	}
+}
+
+// Each operation stays itself: a patch request whose words are a create is
+// refused and writes nothing.
+func TestARequestRunsOnlyItsOwnOperation(t *testing.T) {
+	w := newWorld(t)
+	s := w.session()
+	writeFile(t, filepath.Join(s.Scratch, "src.txt"), "fresh\n")
+	file := filepath.Join(s.Worktree, "new.txt")
+	req := brokerwire.Request{Op: "patch", Dir: s.Worktree, Args: []string{"create", file, "--expect-absent", "--from-file", filepath.Join(s.Scratch, "src.txt")}}
+	var out bytes.Buffer
+	if code := w.broker.handler(s)(req, &out, &out); code != 2 {
+		t.Fatalf("exit %d: %s", code, out.String())
+	}
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("file written: %v", err)
+	}
+	out.Reset()
+	req.Op = "exec"
+	if code := w.broker.handler(s)(req, &out, &out); code != 2 || !strings.Contains(out.String(), "does not do") {
+		t.Fatalf("exec exit %d: %s", code, out.String())
+	}
+}
+
+// Outside a sandbox create writes as it always has.
+func TestCreateOutsideASandboxIsUnchanged(t *testing.T) {
+	t.Setenv("C3PO_BROKER", "")
+	repo := newRepo(t, map[string]string{"a.txt": "one\n"})
+	src := filepath.Join(t.TempDir(), "src.txt")
+	writeFile(t, src, "fresh\n")
+	file := filepath.Join(repo, "new.txt")
+	var out, errb bytes.Buffer
+	if code := ast.Run([]string{"--root", repo, "create", file, "--expect-absent", "--from-file", src}, &out, &errb); code != 0 {
+		t.Fatalf("exit %d %s %s", code, out.String(), errb.String())
+	}
+	if readFile(t, file) != "fresh\n" {
+		t.Fatal("not written")
+	}
+}
+
+func quote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

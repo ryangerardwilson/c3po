@@ -137,7 +137,7 @@ func TestABrokerWriteIsMarkedForKeep(t *testing.T) {
 	file := filepath.Join(s.Worktree, "a.txt")
 	var out, errb bytes.Buffer
 	req := brokerwire.Request{Op: "patch", Dir: s.Worktree, Args: []string{"patch", "a.txt", "--expect-hash", fileHash(file), "--old", "one", "--new", "ONE"}}
-	if code := w.broker.patch(s, req, &out, &errb); code != 0 {
+	if code := w.broker.write(s, req, &out, &errb); code != 0 {
 		t.Fatalf("exit %d %s %s", code, out.String(), errb.String())
 	}
 	if n, err := countWhere("harness_step", "session_id = "+q(s.ID)+" AND outcome = 'executed'"); err != nil || n != 1 {

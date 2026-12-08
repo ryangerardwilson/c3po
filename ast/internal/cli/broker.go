@@ -10,11 +10,13 @@ import (
 	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 )
 
-// forward sends a patch to the Session's broker. Inside a harness sandbox the
-// worktree is read-only, so the broker checks the hash and the cc gate and
-// writes the file. The broker's output and exit status are this command's.
-// When the broker cannot be reached the patch fails and nothing is written.
-func (r Runner) forward(args []string) int {
+// forward sends a write command (patch, create, append, delete, move, or
+// apply) to the Session's broker as the operation cmd. Inside a harness
+// sandbox the worktree is read-only, so the broker checks the hashes and the
+// cc gate and writes the files. The broker's output and exit status are this
+// command's. When the broker cannot be reached the command fails and nothing
+// is written.
+func (r Runner) forward(cmd string, args []string) int {
 	dir := r.Cwd
 	if dir == "" {
 		var err error
@@ -22,7 +24,7 @@ func (r Runner) forward(args []string) int {
 			return r.exit(err)
 		}
 	}
-	req := brokerwire.Request{Op: "patch", Args: absoluteFileFlags(args, dir), Dir: dir}
+	req := brokerwire.Request{Op: cmd, Args: absoluteFileFlags(args, dir), Dir: dir}
 	if hasArg(args, "--stdin") {
 		in := r.In
 		if in == nil {
@@ -42,9 +44,10 @@ func (r Runner) forward(args []string) int {
 	return code
 }
 
-// fileFlags name files the patch reads its text from. The broker runs in
-// another directory, so their relative paths are made absolute here.
-var fileFlags = []string{"--old-file", "--new-file", "--ops-file"}
+// fileFlags name files a write command reads its text or manifest from. The
+// broker runs in another directory, so their relative paths are made
+// absolute here.
+var fileFlags = []string{"--old-file", "--new-file", "--ops-file", "--from-file"}
 
 func absoluteFileFlags(args []string, dir string) []string {
 	out := append([]string(nil), args...)

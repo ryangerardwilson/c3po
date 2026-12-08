@@ -5,6 +5,7 @@
 - [x] 1.3 A test that `sed -i` on a repo file from inside the sandbox fails and leaves the file unchanged
 - [x] 1.4 Native hooks fail early and name the c3po command
 - [x] 1.5 `GOWORK=off go test ./...`
+- [x] 1.6 Route `c3po ast create`, `append`, `delete`, `move`, and `apply` inside the sandbox to the broker on the same path as patch; the broker confines every named file to the worktree, runs only the requested operation, and records the hashes reconcile compares against
 
 ## 2. Sessions
 

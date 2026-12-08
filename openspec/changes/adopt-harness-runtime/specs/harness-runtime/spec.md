@@ -37,7 +37,7 @@ Each launch SHALL open one Session and SHALL record the agent, the repo, the par
 
 ### Requirement: The broker is the only writer of a session worktree
 
-The broker SHALL run outside the sandbox and SHALL be the only writer of a Session's worktree. Inside the sandbox the worktree SHALL be read-only. The agent and every process it spawns SHALL stay under a confinement that a process inside cannot drop. Inside the sandbox the scratch directory, the build directory, and the agent's own state directory SHALL be writable; the agent's settings files and the harness rules SHALL be read-only; other repos and other Sessions' worktrees SHALL be read-only or hidden; and the broker socket SHALL be reachable. A direct edit of a repo file from inside the sandbox MUST fail and MUST leave the file unchanged. This MUST hold whether or not a native hook ran.
+The broker SHALL run outside the sandbox and SHALL be the only writer of a Session's worktree. Inside the sandbox the worktree SHALL be read-only. The agent and every process it spawns SHALL stay under a confinement that a process inside cannot drop. Inside the sandbox the scratch directory, the build directory, and the agent's own state directory SHALL be writable; the agent's settings files and the harness rules SHALL be read-only; other repos and other Sessions' worktrees SHALL be read-only or hidden; and the broker socket SHALL be reachable. A direct edit of a repo file from inside the sandbox MUST fail and MUST leave the file unchanged. This MUST hold whether or not a native hook ran. `c3po ast patch`, `create`, `append`, `delete`, `move`, and `apply` inside the sandbox SHALL be requests to the broker, which SHALL run each in the Session's worktree outside the sandbox, SHALL refuse a path outside that worktree, and SHALL record each request as a Step with its Checks. When a request writes, the broker SHALL record each file it names with its new hash, and with the empty hash for a file it removed.
 
 #### Scenario: sed on a repo file fails
 
@@ -58,6 +58,20 @@ The broker SHALL run outside the sandbox and SHALL be the only writer of a Sessi
 - **WHEN** it runs `c3po ast patch` on that file with `--expect-hash H`
 - **THEN** the broker SHALL write the file
 - **AND** the broker SHALL record a Step for the request
+
+#### Scenario: A new file lands through the broker
+
+- **GIVEN** an agent running inside a sandbox and no file at a worktree path P
+- **WHEN** it runs `c3po ast create P --expect-absent`
+- **THEN** the broker SHALL write P
+- **AND** the broker SHALL record a Step for the request and P's new hash
+
+#### Scenario: A create outside the worktree is refused
+
+- **GIVEN** an agent running inside a sandbox
+- **WHEN** it runs `c3po ast create` on a path outside its Session's worktree
+- **THEN** the broker MUST NOT write the file
+- **AND** the broker SHALL record a refused Step
 
 ### Requirement: Escape sockets are not visible inside a sandbox
 
@@ -86,6 +100,18 @@ When the agent exits, the broker SHALL compare the hash of each file in the Sess
 - **AND** the file's hash at exit is not H
 - **WHEN** the Session closes
 - **THEN** the broker SHALL report that file as a bypass
+
+#### Scenario: A file the broker did not create is a bypass
+
+- **GIVEN** a file that is not in the worktree's index and has no hash the broker recorded
+- **WHEN** the Session closes with that file present
+- **THEN** the broker SHALL report that file as a bypass
+
+#### Scenario: A broker delete is not a bypass
+
+- **GIVEN** the broker deleted or moved away a worktree file and recorded the empty hash for it
+- **WHEN** the Session closes
+- **THEN** that file SHALL NOT be reported as a bypass
 
 #### Scenario: A clean exit has no bypass
 

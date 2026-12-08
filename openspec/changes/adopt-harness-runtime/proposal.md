@@ -6,7 +6,7 @@ c3po is a CLI that agents are asked to use. Nothing stops an agent from not usin
 
 - `c3po claude`, `c3po codex`, and `c3po grok` (the launcher) become the only way an agent starts. PATH shims make the bare names resolve to them. An agent started outside the launcher does not receive credentials.
 - A broker outside the sandbox is the only writer of a session worktree. Inside the sandbox the worktree is read-only, under confinement the agent process cannot drop. A direct edit of a repo file from inside the sandbox fails. That failure is the proof of slice 1.
-- `c3po ast patch` inside a sandbox is a client request. The broker performs the hash check, the complexity gate, and the write. The living spec for `c3po ast patch` lives only under `ast/openspec/specs/file-boundary/`, so that delta is in `ast/openspec/changes/adopt-harness-runtime/specs/file-boundary/spec.md`, beside it, and is not repeated here.
+- `c3po ast patch`, `create`, `append`, `delete`, `move`, and `apply` inside a sandbox are client requests. The broker performs the hash checks, the complexity gate, and the write. The living spec for those commands lives only under `ast/openspec/specs/file-boundary/`, so that delta is in `ast/openspec/changes/adopt-harness-runtime/specs/file-boundary/spec.md`, beside it, and is not repeated here.
 - Each launch opens one Session with its own git worktree, scratch directory, and build directory. On exit the broker reconciles the worktree and flags a bypass.
 - Child sessions are created by the broker, never wider than their parent, within spawn limits. Merging a child branch is a Step verified on the merged result.
 - tmux, the systemd user bus, D-Bus, the Docker socket, the SSH agent, and the Wayland socket are not visible inside a sandbox.
@@ -21,7 +21,7 @@ c3po is a CLI that agents are asked to use. Nothing stops an agent from not usin
 
 ### Modified Capabilities
 
-- `file-boundary` (in `ast/openspec`): `c3po ast patch` inside a sandbox is a broker request.
+- `file-boundary` (in `ast/openspec`): `c3po ast patch`, `create`, `append`, `delete`, `move`, and `apply` inside a sandbox are broker requests.
 
 ## Scope
 

@@ -54,6 +54,17 @@ func (l Launcher) Launch(agent string, args []string) int {
 		fmt.Fprintln(l.Stderr, "c3po: session:", err)
 		return 1
 	}
+	if p.Name == "grok" {
+		if err := trustGrokFolder(b.Host.Home, s.Worktree); err != nil {
+			fmt.Fprintln(l.Stderr, "c3po: folder trust:", err)
+			closed, cerr := b.close(s)
+			if cerr != nil {
+				fmt.Fprintln(l.Stderr, "c3po: close:", cerr)
+			}
+			report(l.Stderr, s, closed)
+			return 1
+		}
+	}
 	code := l.serve(s, repo, args)
 	closed, err := b.close(s)
 	if err != nil {
@@ -155,7 +166,10 @@ start an agent inside the harness
   its own git worktree, scratch directory, and build directory, and starts
   the broker, the only writer of that worktree. The agent runs under
   Landlock: the worktree is read-only, secrets and escape sockets are
-  hidden, and c3po ast patch goes through the broker. Credentials come from
+  hidden, and c3po ast patch, create, append, delete, move, and apply go
+  through the broker. Before Grok starts,
+  the launcher records that worktree in ~/.grok/trusted_folders.toml.
+  Credentials come from
   nebula crypt load <vault> ([agents.<name>] vault in the harness config).
   On exit the broker reports each file changed outside it as a bypass.
   Inside a Session, the same command asks the broker for a child Session.
