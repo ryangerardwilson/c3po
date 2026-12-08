@@ -35,6 +35,24 @@ Each launch SHALL open one Session and SHALL record the agent, the repo, the par
 - **THEN** the second Session SHALL get its own worktree, scratch directory, and build directory
 - **AND** an edit in one worktree SHALL NOT appear in the other
 
+### Requirement: Grok resume reopens its worktree
+
+`c3po grok --resume`, `c3po grok -r`, `c3po grok --continue`, and `c3po grok -c` SHALL start Grok in the worktree of the Grok session being resumed. The arguments SHALL still be passed to Grok. With an id or a title, that session is resumed. With no name, or with `--resume=-N`, the Nth newest harness session of this repo is resumed, and a missing N is the newest. A session whose directory is not a harness worktree of this repo SHALL be refused. A worktree a Session still has open SHALL be refused.
+
+#### Scenario: Resume by id reopens that worktree
+
+- **GIVEN** a Grok session started in a harness worktree
+- **WHEN** the operator runs `c3po grok --resume <id>`
+- **THEN** Grok SHALL start in that same worktree
+- **AND** no new worktree SHALL be created
+
+#### Scenario: A session outside the harness is refused
+
+- **GIVEN** a Grok session whose directory is the main checkout
+- **WHEN** the operator runs `c3po grok --resume <id>` for it
+- **THEN** the command SHALL fail
+- **AND** that checkout SHALL NOT become the Session worktree
+
 ### Requirement: The broker is the only writer of a session worktree
 
 The broker SHALL run outside the sandbox and SHALL be the only writer of a Session's worktree. Inside the sandbox the worktree SHALL be read-only. The agent and every process it spawns SHALL stay under a confinement that a process inside cannot drop. Inside the sandbox the scratch directory, the build directory, and the agent's own state directory SHALL be writable; the agent's settings files and the harness rules SHALL be read-only; other repos and other Sessions' worktrees SHALL be read-only or hidden; and the broker socket SHALL be reachable. A direct edit of a repo file from inside the sandbox MUST fail and MUST leave the file unchanged. This MUST hold whether or not a native hook ran. `c3po ast patch`, `create`, `append`, `delete`, `move`, and `apply` inside the sandbox SHALL be requests to the broker, which SHALL run each in the Session's worktree outside the sandbox, SHALL refuse a path outside that worktree, and SHALL record each request as a Step with its Checks. When a request writes, the broker SHALL record each file it names with its new hash, and with the empty hash for a file it removed.
@@ -122,6 +140,38 @@ Inside a Session, `tesseract set`, `register`, `unregister`, `list desktop`, `ap
 - **GIVEN** an agent running inside a sandbox without `C3PO_BROKER`
 - **WHEN** it runs `tesseract apply desktop`
 - **THEN** the command MUST fail without running tesseract
+
+### Requirement: The broker writes the live launcher script
+
+Inside a Session, `c3po harness launcher` SHALL be a request to the broker. The broker SHALL read only `<session worktree>/.config/hypr/launch-chromium-devtools.sh` and SHALL write only `$HOME/.config/hypr/launch-chromium-devtools.sh` under the operator's home, the home `tesseract apply desktop` uses, outside the sandbox, creating the directory when it is missing, with mode 0755 even when the file already exists, and SHALL print the live path on stdout. A request naming any other source, a missing source, or a source that is a symlink or not a regular file MUST be refused, recorded as a refused run Step, and MUST write nothing. A write SHALL be recorded as a run Step. Outside a Session the command MUST fail and say to run it inside one. `~/.config/hypr` MUST stay unwritable inside the sandbox; the broker offers no other file it writes outside the worktree.
+
+#### Scenario: The Session's script lands on the live path
+
+- **GIVEN** an agent running inside a sandbox whose worktree has `.config/hypr/launch-chromium-devtools.sh`
+- **WHEN** it runs `c3po harness launcher`
+- **THEN** `$HOME/.config/hypr/launch-chromium-devtools.sh` SHALL hold the worktree file's bytes with mode 0755
+- **AND** the command SHALL print that path
+- **AND** the broker SHALL record a run Step
+
+#### Scenario: A direct write of the live script still fails
+
+- **GIVEN** an agent running inside a sandbox
+- **WHEN** it copies the worktree script onto `$HOME/.config/hypr/launch-chromium-devtools.sh`
+- **THEN** the write MUST fail
+- **AND** the live file MUST be unchanged
+
+#### Scenario: A missing source writes nothing
+
+- **GIVEN** an agent running inside a sandbox whose worktree has no `.config/hypr/launch-chromium-devtools.sh`
+- **WHEN** it runs `c3po harness launcher`
+- **THEN** the command MUST fail
+- **AND** the live file MUST NOT be created
+
+#### Scenario: Outside a Session
+
+- **GIVEN** a shell with no harness Session
+- **WHEN** it runs `c3po harness launcher`
+- **THEN** the command MUST fail and say to run it inside a Session
 
 ### Requirement: The broker reconciles a Session on exit
 

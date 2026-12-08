@@ -82,6 +82,11 @@ the launcher's broker, from inside a Session, and its setup outside
     what the tesseract shim in a Session runs: set, register, unregister,
     and list, apply, snapshot, or restore desktop go to the broker, which
     runs them outside the sandbox; any other command runs tesseract here
+  c3po harness launcher
+    ask the broker to write this Session's worktree file
+    .config/hypr/launch-chromium-devtools.sh onto the live
+    ~/.config/hypr/launch-chromium-devtools.sh, mode 0755, and print the
+    live path (inside a Session)
   c3po harness gaps
     print what this kernel's Landlock cannot enforce
 `
@@ -105,6 +110,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return toBroker(args[0], args[1:], stdout, stderr)
 	case "tesseract":
 		return tesseractCommand(args[1:], stdout, stderr)
+	case "launcher":
+		return launcherCommand(args[1:], stdout, stderr)
 	}
 	fmt.Fprintf(stderr, "c3po harness: unknown command %q\n", args[0])
 	fmt.Fprint(stderr, helpText)

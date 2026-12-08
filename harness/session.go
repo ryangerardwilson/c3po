@@ -43,6 +43,8 @@ type openSpec struct {
 	Parent  *Session
 	Extra   []string
 	Pane    string
+	// Adopt is an existing harness worktree to reuse, for grok --resume.
+	Adopt string
 }
 
 func newID() string {
@@ -57,12 +59,18 @@ func newID() string {
 func (b *Broker) open(o openSpec) (*Session, error) {
 	id := newID()
 	s := &Session{ID: id, Agent: o.Profile.Name, Repo: o.Repo, Pane: o.Pane, Extra: o.Extra, profile: o.Profile}
-	home := filepath.Join(b.Root, "sessions", id)
-	s.Worktree = filepath.Join(home, "worktree")
-	s.Scratch, s.Build = filepath.Join(home, "scratch"), filepath.Join(home, "build")
-	s.Branch = "c3po/" + id
 	s.Socket = filepath.Join(b.Sockets, id, "broker.sock")
 	from := o.Repo
+	if o.Adopt != "" {
+		if err := b.adopt(s, o.Adopt); err != nil {
+			return nil, err
+		}
+	} else {
+		home := filepath.Join(b.Root, "sessions", id)
+		s.Worktree = filepath.Join(home, "worktree")
+		s.Scratch, s.Build = filepath.Join(home, "scratch"), filepath.Join(home, "build")
+		s.Branch = "c3po/" + id
+	}
 	if p := o.Parent; p != nil {
 		s.TaskID, s.ParentID, s.Repo, s.Depth = p.TaskID, p.ID, p.Repo, p.Depth+1
 		s.Scratch = filepath.Join(p.Scratch, "children", id, "scratch")
@@ -80,7 +88,11 @@ func (b *Broker) open(o openSpec) (*Session, error) {
 	if err := writeShim(s.bin(), "tesseract", b.Self, "harness tesseract"); err != nil {
 		return nil, err
 	}
-	if _, err := git(s.Repo, "worktree", "add", "--quiet", "-b", s.Branch, s.Worktree, s.Base); err != nil {
+	if o.Adopt != "" {
+		if err := s.ensureWorktree(); err != nil {
+			return nil, err
+		}
+	} else if _, err := git(s.Repo, "worktree", "add", "--quiet", "-b", s.Branch, s.Worktree, s.Base); err != nil {
 		return nil, err
 	}
 	if s.ParentID == "" {
@@ -90,6 +102,38 @@ func (b *Broker) open(o openSpec) (*Session, error) {
 		}
 	}
 	return s, insertSession(s)
+}
+
+// adopt points s at an existing harness worktree instead of a new one.
+func (b *Broker) adopt(s *Session, path string) error {
+	path = filepath.Clean(path)
+	if !harnessWorktree(b.Root, path) {
+		return fmt.Errorf("%s is not a c3po grok worktree", path)
+	}
+	parent := filepath.Dir(path)
+	s.Worktree = path
+	s.Scratch = filepath.Join(parent, "scratch")
+	s.Build = filepath.Join(parent, "build")
+	s.Branch = "c3po/" + filepath.Base(parent)
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		if branch, err := git(path, "branch", "--show-current"); err == nil && branch != "" {
+			s.Branch = branch
+		}
+	}
+	return nil
+}
+
+// ensureWorktree checks out s.Branch at s.Worktree when the directory is gone.
+func (s *Session) ensureWorktree() error {
+	if info, err := os.Stat(s.Worktree); err == nil && info.IsDir() {
+		return nil
+	}
+	if _, err := git(s.Repo, "show-ref", "--verify", "--quiet", "refs/heads/"+s.Branch); err == nil {
+		_, err = git(s.Repo, "worktree", "add", "--quiet", s.Worktree, s.Branch)
+		return err
+	}
+	_, err := git(s.Repo, "worktree", "add", "--quiet", "-b", s.Branch, s.Worktree, s.Base)
+	return err
 }
 
 // bin holds the Session's shims, first on its agent's PATH. It sits beside

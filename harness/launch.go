@@ -49,7 +49,18 @@ func (l Launcher) Launch(agent string, args []string) int {
 		fmt.Fprintln(l.Stderr, "c3po:", err)
 		return 1
 	}
-	s, err := b.open(openSpec{Profile: p, Repo: repo, Pane: os.Getenv("TMUX_PANE")})
+	adopt := ""
+	if p.Name == "grok" {
+		dir, resume, err := grokResumeWorktree(b.Host.Home, b.Root, repo, args)
+		if err != nil {
+			fmt.Fprintln(l.Stderr, "c3po:", err)
+			return 1
+		}
+		if resume {
+			adopt = dir
+		}
+	}
+	s, err := b.open(openSpec{Profile: p, Repo: repo, Pane: os.Getenv("TMUX_PANE"), Adopt: adopt})
 	if err != nil {
 		fmt.Fprintln(l.Stderr, "c3po: session:", err)
 		return 1
@@ -169,8 +180,11 @@ start an agent inside the harness
   hidden, and c3po ast patch, create, append, delete, move, and apply go
   through the broker, and so do tesseract set, register, unregister, and
   list, apply, snapshot, and restore desktop, which the broker runs
-  outside the sandbox. Before Grok starts,
+  outside the sandbox, and so does c3po harness launcher, which writes the
+  worktree's .config/hypr/launch-chromium-devtools.sh onto the live one.
+  Before Grok starts,
   the launcher records that worktree in ~/.grok/trusted_folders.toml.
+  c3po grok --resume, -r, --continue, and -c reopen that Grok session's worktree.
   Credentials come from
   nebula crypt load <vault> ([agents.<name>] vault in the harness config).
   On exit the broker reports each file changed outside it as a bypass.

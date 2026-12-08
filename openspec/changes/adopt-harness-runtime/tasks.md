@@ -7,6 +7,8 @@
 - [x] 1.5 `GOWORK=off go test ./...`
 - [x] 1.6 Route `c3po ast create`, `append`, `delete`, `move`, and `apply` inside the sandbox to the broker on the same path as patch; the broker confines every named file to the worktree, runs only the requested operation, and records the hashes reconcile compares against
 - [x] 1.7 Route `tesseract set`, `register`, `unregister`, and `list`, `apply`, `snapshot`, and `restore desktop` inside the sandbox to the broker through a Session `tesseract` shim; the broker runs them outside with the operator's HOME, XDG_RUNTIME_DIR, and SSH agent, records a run Step, and refuses any other tesseract command; tests use a fake tesseract on PATH
+- [x] 1.8 `c3po grok --resume`, `-r`, `--continue`, and `-c` reopen the harness worktree of that Grok session instead of creating a new one
+- [x] 1.9 `c3po harness launcher` inside a Session asks the broker to write the worktree's `.config/hypr/launch-chromium-devtools.sh` onto the operator's `~/.config/hypr/launch-chromium-devtools.sh`, mode 0755, outside the sandbox; any other source, a missing source, or a symlink source is refused and writes nothing; a run Step is recorded; outside a Session it fails; tests use a temp home
 
 ## 2. Sessions
 
