@@ -99,7 +99,13 @@ func newWorld(t *testing.T) *world {
 // broker socket.
 func (w *world) session() *Session {
 	w.t.Helper()
-	p, _ := w.broker.Config.Profile("claude", w.home)
+	return w.sessionOf("claude")
+}
+
+// sessionOf is session for another agent.
+func (w *world) sessionOf(agent string) *Session {
+	w.t.Helper()
+	p, _ := w.broker.Config.Profile(agent, w.home)
 	s, err := w.broker.open(openSpec{Profile: p, Repo: w.repo})
 	if err != nil {
 		w.t.Fatal(err)

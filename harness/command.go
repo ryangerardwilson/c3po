@@ -73,6 +73,11 @@ the launcher's broker, from inside a Session, and its setup outside
     PATH the bare names run c3po claude, c3po codex, and c3po grok
   c3po harness spawn <agent> [--writable <path>]... [--lease <kind>:<name>]... [-- args...]
     ask the broker for a child Session (inside a Session)
+  c3po harness task --repo <path> [--base <rev>] [--read-only] <agent> [-- args...]
+    ask the broker to open a Session on another repo listed under [[task]]
+    in the harness config, cut from --base or that repo's HEAD, and run
+    agent there; a writable task holds that repo's writer lease (inside a
+    Session)
   c3po harness merge <child-session>
     merge a closed child's branch into this Session's worktree (inside a Session)
   c3po harness lease <port_range|database|tunnel|job> <name> [--port <port>]
@@ -106,7 +111,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, gap)
 		}
 		return 0
-	case "spawn", "merge", "lease", "release":
+	case "spawn", "task", "merge", "lease", "release":
 		return toBroker(args[0], args[1:], stdout, stderr)
 	case "tesseract":
 		return tesseractCommand(args[1:], stdout, stderr)
@@ -123,7 +128,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 func toBroker(op string, args []string, stdout, stderr io.Writer) int {
 	sock := brokerwire.Socket()
 	if sock == "" {
-		fmt.Fprintf(stderr, "c3po harness %s: not inside a harness Session\n", op)
+		fmt.Fprintf(stderr, "c3po harness %s: not inside a harness Session; it must be run inside one\n", op)
 		return 1
 	}
 	dir, _ := os.Getwd()

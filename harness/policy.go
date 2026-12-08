@@ -83,12 +83,13 @@ func (s *Session) writable() []string {
 }
 
 // policy is the Session's sandbox. The worktree, other repos, and other
-// Sessions are read-only because nothing grants a write there.
-func (s *Session) policy(h Host) landlock.Policy {
+// Sessions are read-only because nothing grants a write there. Besides the
+// Host's secrets, others hides the other agents' state.
+func (s *Session) policy(h Host, others []string) landlock.Policy {
 	return landlock.Policy{
 		Writable: s.writable(),
 		Locked:   s.profile.Locked,
-		Hidden:   h.Hidden(),
+		Hidden:   append(h.Hidden(), others...),
 		Sockets:  []string{filepath.Dir(s.Socket)},
 		Devices:  devices,
 	}

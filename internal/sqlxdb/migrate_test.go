@@ -153,3 +153,53 @@ func countRows(path, table string) (int, error) {
 	}
 	return rows[0].N, nil
 }
+
+// Version 14 adds harness_task.requested_by to a database at version 13
+// without losing a Task or a Session's link to it, and run again it keeps
+// the values the column already holds.
+func TestHarnessTaskRequestedByKeepsRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c3po.sqlite")
+	if err := sqliteExec(path, migrationTable); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations() {
+		if m.version > 13 {
+			break
+		}
+		if err := sqliteExec(path, migrationScript(m)); err != nil {
+			t.Fatalf("version %d: %v", m.version, err)
+		}
+	}
+	rows := "INSERT INTO harness_task(id, repo, requested_at, status) VALUES ('t1', '/r', 1, 'running'), ('t2', '/r', 1, 'ended');\n" +
+		"INSERT INTO harness_session(id, task_id, agent, repo, worktree, branch, base, scratch_dir, build_dir, started_at) " +
+		"VALUES ('s1', 't1', 'claude', '/r', '/w1', 'b', 'h', '/s', '/b', 1), ('s2', 't2', 'grok', '/r', '/w2', 'b', 'h', '/s', '/b', 1)"
+	if err := sqliteExec(path, rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqliteExec(path, "UPDATE harness_task SET requested_by = 's1' WHERE id = 't2'"); err != nil {
+		t.Fatal(err)
+	}
+	m := migrations()[len(migrations())-1]
+	if err := sqliteExec(path, ".bail on\nBEGIN IMMEDIATE;\n"+m.sql+";\nCOMMIT;\n"); err != nil {
+		t.Fatalf("version %d again: %v", m.version, err)
+	}
+	for _, check := range []struct{ sql, want string }{
+		{"SELECT id, status, requested_by FROM harness_task ORDER BY id", `[{"id":"t1","status":"running","requested_by":null},{"id":"t2","status":"ended","requested_by":"s1"}]`},
+		{"SELECT s.id, t.id AS task FROM harness_session s JOIN harness_task t ON t.id = s.task_id ORDER BY s.id", `[{"id":"s1","task":"t1"},{"id":"s2","task":"t2"}]`},
+	} {
+		raw, err := sqliteRun(path, check.sql, true)
+		if err != nil || compact(raw) != compact(check.want) {
+			t.Fatalf("%s\n got %s\nwant %s %v", check.sql, compact(raw), check.want, err)
+		}
+	}
+	if raw, err := sqliteRun(path, "PRAGMA foreign_key_check", true); err != nil || compact(raw) != "" {
+		t.Fatalf("foreign keys %q %v", raw, err)
+	}
+	if err := sqliteExec(path, "INSERT INTO harness_session(id, task_id, agent, repo, worktree, branch, base, scratch_dir, build_dir, started_at) "+
+		"VALUES ('s3', 'none', 'claude', '/r', '/w3', 'b', 'h', '/s', '/b', 1)"); err == nil {
+		t.Fatal("a session joined a task that does not exist")
+	}
+}

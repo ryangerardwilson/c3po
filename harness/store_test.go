@@ -108,7 +108,7 @@ func TestStoreHoldsNoTrustAndNoTuiCollision(t *testing.T) {
 func TestAChildHasItsParentsTask(t *testing.T) {
 	w := newWorld(t)
 	s := w.session()
-	if err := insertTask("other", w.repo); err != nil {
+	if err := insertTask("other", w.repo, ""); err != nil {
 		t.Fatal(err)
 	}
 	child := &Session{ID: "c1", TaskID: "other", ParentID: s.ID, Agent: "claude", Repo: w.repo, Worktree: "/nowhere/c1"}

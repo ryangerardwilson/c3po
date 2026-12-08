@@ -69,10 +69,18 @@ func (b *Broker) handler(s *Session) brokerwire.Handler {
 	return func(req brokerwire.Request, stdout, stderr io.Writer) int {
 		switch req.Op {
 		case "patch", "create", "append", "delete", "move", "apply":
+			if s.ReadOnly {
+				return readOnly(s, req, stderr)
+			}
 			return b.write(s, req, stdout, stderr)
 		case "spawn":
 			return b.spawn(s, req, stdout, stderr)
+		case "task":
+			return b.task(s, req, stdout, stderr)
 		case "merge":
+			if s.ReadOnly {
+				return readOnly(s, req, stderr)
+			}
 			return b.merge(s, req, stdout, stderr)
 		case "lease":
 			return b.lease(s, req.Args, stdout, stderr)
@@ -102,7 +110,7 @@ func (b *Broker) write(s *Session, req brokerwire.Request, stdout, stderr io.Wri
 		targets = append(targets, path)
 		if !within(s.Worktree, path) {
 			refusal = "worktree"
-			return fmt.Errorf("%s is outside this Session's worktree %s; the broker writes only there", path, s.Worktree)
+			return fmt.Errorf("%s is outside this Session's worktree %s; the broker writes only there%s", path, s.Worktree, otherRepoHint(s, path))
 		}
 		if refusal == "" && fileHash(path) != expectHash {
 			refusal = "hash"
@@ -115,6 +123,43 @@ func (b *Broker) write(s *Session, req brokerwire.Request, stdout, stderr io.Wri
 		fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
 	}
 	return code
+}
+
+// otherRepoHint names the way to change path when it sits in a git
+// repository other than the Session's: a task Session on that repo.
+func otherRepoHint(s *Session, path string) string {
+	dir := path
+	for {
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+	root, err := git(dir, "rev-parse", "--show-toplevel")
+	if err != nil || root == "" || (within(s.Repo, root) && within(root, s.Repo)) {
+		return ""
+	}
+	return fmt.Sprintf("; to change %s, run `c3po harness task --repo %s <agent>`", root, root)
+}
+
+// readOnly refuses a write or a merge from a read-only Session, as a
+// refused Step with the guard read_only.
+func readOnly(s *Session, req brokerwire.Request, stderr io.Writer) int {
+	action := "edit"
+	switch req.Op {
+	case "delete", "merge":
+		action = req.Op
+	}
+	why := fmt.Sprintf("session %s is read-only; the broker does not %s for it", s.ID, req.Op)
+	if err := refuseStep(s.ID, action, strings.Join(req.Args, " "), "read_only", why); err != nil {
+		fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
+	}
+	fmt.Fprintf(stderr, "c3po: %s refused: %s\n", req.Op, why)
+	return 1
 }
 
 // recordWrite writes the request's Step. When the command wrote, each file
@@ -169,7 +214,7 @@ func hasArg(args []string, want string) bool {
 // confined is the command that runs argv inside the Session's sandbox, in
 // dir, with env.
 func (b *Broker) confined(s *Session, dir string, env, argv []string) (*exec.Cmd, error) {
-	policy, err := json.Marshal(s.policy(b.Host))
+	policy, err := json.Marshal(s.policy(b.Host, b.Config.othersState(s.profile.Name, b.Host.Home)))
 	if err != nil {
 		return nil, err
 	}

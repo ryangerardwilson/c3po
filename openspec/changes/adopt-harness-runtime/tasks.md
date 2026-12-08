@@ -32,6 +32,7 @@
 - [x] 5.1 The shim inside a Session asks the broker for a child; the child has `parent_id`, its parent's Task, and nothing wider than its parent
 - [ ] 5.2 Spawn limits on depth, fan-out, and budget (numbers open); the broker refuses past them
 - [x] 5.3 Merge of a child branch is a Step verified on the merged result; the broker gives the parent the child's reconcile and check result
+- [x] 5.4 `c3po harness task --repo <path> [--base <rev>] [--read-only] <agent>` asks the broker for a top-level Session on a repo listed under `[[task]]`, with its own Task (`requested_by`), worktree, and socket; it counts toward the spawn limits, a writable task holds the repo's `job` writer Lease until it closes, a read-only one gets no broker write or merge, and it takes no `--writable` or `--lease`; Sessions get `claude`, `codex`, and `grok` shims first on PATH and cannot read other agents' state
 
 ## 6. Leases
 

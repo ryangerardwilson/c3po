@@ -101,6 +101,23 @@ func TestAWiderChildIsRefused(t *testing.T) {
 	if n, _ := countWhere("harness_session", "parent_id = "+q(parent.ID)); n != 0 {
 		t.Fatalf("%d children were created", n)
 	}
+	// A Grok parent cannot start Claude, whose state ~/.claude is outside
+	// the Grok set, or a child that writes another repo.
+	grok := w.sessionOf("grok")
+	other := newRepo(t, map[string]string{"f.txt": "f\n"})
+	for _, req := range []brokerwire.Request{
+		spawnReq("claude", "--", "-c", "true"),
+		spawnReq("grok", "--writable", other, "--", "-c", "true"),
+	} {
+		var out, errb bytes.Buffer
+		if code := w.broker.spawn(grok, req, &out, &errb); code != 1 || !strings.Contains(errb.String(), "spawn refused") {
+			t.Fatalf("grok %v: %d %s", req.Args, code, errb.String())
+		}
+		assertRefused(t, grok, "spawn", "spawn_scope")
+	}
+	if n, _ := countWhere("harness_session", "parent_id = "+q(grok.ID)); n != 0 {
+		t.Fatalf("%d grok children were created", n)
+	}
 }
 
 func assertRefused(t *testing.T, s *Session, action, guard string) {

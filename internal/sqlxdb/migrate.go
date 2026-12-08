@@ -197,8 +197,33 @@ func migrations() []migration {
 		// derived and have no column. Rollback: drop the harness_ tables;
 		// the previous binary does not read them.
 		{13, "harness-records", harnessTables + harnessRules},
+		// A Task records the Session that asked the broker for it with c3po
+		// harness task; NULL is a Task the operator started. The table is
+		// rebuilt instead of altered so the sql is safe to apply twice: the
+		// copy takes requested_by when the column is already there and NULL
+		// when it is not. Session rows keep pointing at their Task through
+		// the deferred foreign key check. Rollback: the previous binary
+		// ignores the column.
+		{14, "harness-task-requested-by", harnessTaskRequestedBy},
 	}
 }
+
+const harnessTaskRequestedBy = "" +
+	"CREATE TEMP TABLE harness_task_keep AS SELECT id, repo, requested_at, ended_at, status, requested_by " +
+	"FROM harness_task NATURAL LEFT JOIN (SELECT NULL AS requested_by);\n" +
+	"PRAGMA defer_foreign_keys = ON;\n" +
+	"DROP TABLE harness_task;\n" +
+	"CREATE TABLE harness_task (\n" +
+	"  id TEXT PRIMARY KEY CHECK (id <> ''),\n" +
+	"  repo TEXT NOT NULL CHECK (repo <> ''),\n" +
+	"  requested_at INTEGER NOT NULL,\n" +
+	"  ended_at INTEGER,\n" +
+	"  status TEXT NOT NULL CHECK (status IN ('running', 'ended', 'abandoned')),\n" +
+	"  requested_by TEXT CHECK (requested_by IS NULL OR requested_by <> '')\n" +
+	") STRICT;\n" +
+	"INSERT INTO harness_task(id, repo, requested_at, ended_at, status, requested_by) " +
+	"SELECT id, repo, requested_at, ended_at, status, requested_by FROM temp.harness_task_keep;\n" +
+	"DROP TABLE temp.harness_task_keep"
 
 const harnessTables = "" +
 	"CREATE TABLE IF NOT EXISTS harness_task (\n" +

@@ -71,10 +71,12 @@ func Profiles() map[string]Profile {
 	}
 }
 
-// Limits bound child Sessions. Depth is how many generations below the
-// top-level Session, FanOut how many children one Session may have, and
-// Budget how many child Sessions one Task may have. The numbers are an open
-// decision, so none is built in: a limit that is zero refuses every spawn.
+// Limits bound child Sessions and the Sessions a Session asks for on other
+// repos. Depth is how many generations below the top-level Session, FanOut
+// how many children and tasks one Session may have, and Budget how many
+// child and delegated Sessions one Task may have. The operator writes the
+// numbers under [spawn] (depth 2, fanout 8, budget 16); none is built in, so
+// a missing [spawn] or a limit that is zero refuses every spawn and task.
 type Limits struct {
 	Depth  int `toml:"depth"`
 	FanOut int `toml:"fanout"`
@@ -96,6 +98,15 @@ type Config struct {
 	Checks []string               `toml:"checks"`
 	Spawn  Limits                 `toml:"spawn"`
 	Agents map[string]agentConfig `toml:"agents"`
+	// Tasks are the repos a Session may ask the broker to open a Session
+	// on, and the agents it may run there.
+	Tasks []taskConfig `toml:"task"`
+}
+
+// taskConfig is one [[task]] entry.
+type taskConfig struct {
+	Repo   string   `toml:"repo"`
+	Agents []string `toml:"agents"`
 }
 
 type agentConfig struct {
@@ -177,6 +188,35 @@ func expand(p, home string) string {
 		return filepath.Join(home, p[2:])
 	}
 	return p
+}
+
+// othersState is the state of every agent but agent, hidden from its
+// Sessions so another agent's login is out of reach. A path that is, holds,
+// or sits inside agent's own state stays visible.
+func (c Config) othersState(agent, home string) []string {
+	own, _ := c.Profile(agent, home)
+	var out []string
+	for name := range Profiles() {
+		if name == agent {
+			continue
+		}
+		p, _ := c.Profile(name, home)
+		for _, path := range p.State {
+			if !overlaps(own.State, path) {
+				out = append(out, path)
+			}
+		}
+	}
+	return out
+}
+
+func overlaps(roots []string, path string) bool {
+	for _, root := range roots {
+		if within(root, path) || within(path, root) {
+			return true
+		}
+	}
+	return false
 }
 
 // allCredentials is every credential variable of every profile, so no

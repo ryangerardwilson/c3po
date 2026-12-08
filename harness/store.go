@@ -68,9 +68,15 @@ func RecordGuard(g Guard) error {
 		q(g.Name), q(g.Kind), q(g.FailureClass), q(g.Evidence), q(g.RemovalCondition)))
 }
 
-func insertTask(id, repo string) error {
-	return sqlxdb.Exec(fmt.Sprintf("INSERT INTO harness_task(id, repo, requested_at, status) VALUES (%s, %s, %d, 'running')",
-		q(id), q(repo), now()))
+// insertTask records a Task. requestedBy is the Session that asked for it
+// with c3po harness task, or "".
+func insertTask(id, repo, requestedBy string) error {
+	by := "NULL"
+	if requestedBy != "" {
+		by = q(requestedBy)
+	}
+	return sqlxdb.Exec(fmt.Sprintf("INSERT INTO harness_task(id, repo, requested_at, status, requested_by) VALUES (%s, %s, %d, 'running', %s)",
+		q(id), q(repo), now(), by))
 }
 
 func insertSession(s *Session) error {

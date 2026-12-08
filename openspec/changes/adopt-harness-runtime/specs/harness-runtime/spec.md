@@ -232,6 +232,62 @@ A child Session SHALL be created by the broker, not by a process inside the sand
 - **THEN** the merge SHALL be a Step
 - **AND** its checks SHALL run on the merged result
 
+### Requirement: A Session on another repo is opened by the broker
+
+A Session SHALL change another repo only by asking the broker with `c3po harness task --repo <path> [--base <rev>] [--read-only] <agent> [-- args...]`. The broker SHALL check the spawn limits first, and the task SHALL count as one child of the requester for fan-out and as one child Session of the requester's Task for budget. The repo, after its git root and symlinks are resolved, and the agent SHALL be listed under `[[task]]` in the harness config, which no sandbox can write. The broker SHALL open a top-level Session on that repo with its own Task whose `requested_by` is the requester, its own worktree cut from `--base` or that repo's HEAD, its own scratch and build directories, and its own broker socket, at one depth below the requester and with no `parent_id`. The new Session MUST NOT inherit a writable path or a Lease from the requester, and the request MUST NOT take `--writable` or `--lease`. The requester's writable set SHALL NOT change. A writable task SHALL hold the repo's writer Lease, kind `job`, from before its agent starts until its Session closes. A `--read-only` task SHALL take no Lease, and the broker MUST refuse its patch, create, append, delete, move, apply, and merge. The request SHALL be a spawn Step on the requester with the new Session's id. The requester SHALL get the agent's output, the new Session's id, worktree, and branch, and its reconcile and checks.
+
+#### Scenario: A task opens a Session on the listed repo
+
+- **GIVEN** the other repo and the agent are listed under `[[task]]` and the spawn limits are set
+- **WHEN** a Session runs `c3po harness task --repo <other> --base <rev> claude -- <args>`
+- **THEN** the broker SHALL open a Session whose worktree is in the other repo at `<rev>`, whose Task has `requested_by` set to the requesting Session, and whose `parent_id` is empty
+- **AND** the requesting Session SHALL have a spawn Step whose detail is the new Session's id
+- **AND** the requesting Session's writable set SHALL NOT change
+
+#### Scenario: A task without limits is refused
+
+- **GIVEN** the harness config has no `[spawn]` table
+- **WHEN** a Session asks for a task
+- **THEN** the broker MUST refuse it with the guard `spawn_limit`
+
+#### Scenario: A task past the limit is refused
+
+- **GIVEN** a Session whose children and tasks reach the fan-out limit, whose Task reaches the budget, or whose depth is at the limit
+- **WHEN** it asks for a task
+- **THEN** the broker MUST refuse it with the guard `spawn_limit`
+
+#### Scenario: An unlisted repo or agent is refused
+
+- **WHEN** a Session asks for a task on a repo, or for an agent, not listed under `[[task]]`
+- **THEN** the broker MUST refuse it with the guard `task_scope`
+- **AND** no Session and no worktree SHALL be created
+
+#### Scenario: A second writer is refused
+
+- **GIVEN** a writable task Session on a repo is open and holds its writer Lease
+- **WHEN** a Session asks for another writable task on that repo
+- **THEN** the broker MUST refuse it with the guard `writer` and create no Session
+- **AND** after the first Session closes, a writable task on that repo SHALL be allowed
+
+#### Scenario: A read-only task cannot write
+
+- **GIVEN** a task Session opened with `--read-only`
+- **WHEN** it asks the broker to patch, create, append, delete, move, apply, or merge
+- **THEN** the broker MUST refuse each with the guard `read_only`
+- **AND** several read-only tasks on one repo SHALL run at once
+
+#### Scenario: A task takes nothing from its requester
+
+- **WHEN** a Session passes `--writable` or `--lease` to `c3po harness task`
+- **THEN** the request MUST be refused as a usage error
+
+#### Scenario: A write of another repo names the task command
+
+- **GIVEN** a Session on one repo
+- **WHEN** it asks the broker to write a path inside a different git repository
+- **THEN** the broker MUST refuse the path as outside the Session's worktree
+- **AND** the refusal SHALL say `to change <root>, run c3po harness task --repo <root> <agent>`
+
 ### Requirement: The broker grants and refuses Leases
 
 The broker SHALL grant a Session a Lease on a named resource of a kind: a port range, a database, a tunnel, or a job. A Lease name SHALL be unique among unreleased Leases of the same kind, and the broker MUST refuse a second claim of a name that is held and unreleased. A child Session's Leases SHALL fall inside its parent's.

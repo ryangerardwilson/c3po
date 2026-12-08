@@ -29,6 +29,11 @@ type Session struct {
 	Pane     string
 	Socket   string
 	Depth    int
+	// RequestedBy is the Session that asked the broker for this one on
+	// another repo with c3po harness task.
+	RequestedBy string
+	// ReadOnly Sessions get no broker write or merge.
+	ReadOnly bool
 	// Extra are writable paths the parent granted the child.
 	Extra   []string
 	profile Profile
@@ -45,6 +50,12 @@ type openSpec struct {
 	Pane    string
 	// Adopt is an existing harness worktree to reuse, for grok --resume.
 	Adopt string
+	// Base is the revision a new worktree is cut from; empty is HEAD.
+	Base string
+	// Requester is the Session a task Session was opened for. It sets
+	// requested_by and the depth, not the parent or the Task.
+	Requester *Session
+	ReadOnly  bool
 }
 
 func newID() string {
@@ -58,7 +69,10 @@ func newID() string {
 // its scratch and build directories sit inside its parent's scratch.
 func (b *Broker) open(o openSpec) (*Session, error) {
 	id := newID()
-	s := &Session{ID: id, Agent: o.Profile.Name, Repo: o.Repo, Pane: o.Pane, Extra: o.Extra, profile: o.Profile}
+	s := &Session{ID: id, Agent: o.Profile.Name, Repo: o.Repo, Pane: o.Pane, Extra: o.Extra, ReadOnly: o.ReadOnly, profile: o.Profile}
+	if r := o.Requester; r != nil {
+		s.RequestedBy, s.Depth = r.ID, r.Depth+1
+	}
 	s.Socket = filepath.Join(b.Sockets, id, "broker.sock")
 	from := o.Repo
 	if o.Adopt != "" {
@@ -77,9 +91,13 @@ func (b *Broker) open(o openSpec) (*Session, error) {
 		s.Build = filepath.Join(p.Scratch, "children", id, "build")
 		from = p.Worktree
 	}
-	base, err := git(from, "rev-parse", "HEAD")
+	rev := "HEAD"
+	if o.Base != "" {
+		rev = o.Base + "^{commit}"
+	}
+	base, err := git(from, "rev-parse", "--verify", "--quiet", rev)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s is not a commit in %s", strings.TrimSuffix(rev, "^{commit}"), from)
 	}
 	s.Base = base
 	if err := s.makeDirs(); err != nil {
@@ -87,6 +105,11 @@ func (b *Broker) open(o openSpec) (*Session, error) {
 	}
 	if err := writeShim(s.bin(), "tesseract", b.Self, "harness tesseract"); err != nil {
 		return nil, err
+	}
+	for _, name := range shimNames {
+		if err := writeShim(s.bin(), name, b.Self, name); err != nil {
+			return nil, err
+		}
 	}
 	if o.Adopt != "" {
 		if err := s.ensureWorktree(); err != nil {
@@ -114,7 +137,7 @@ func (b *Broker) open(o openSpec) (*Session, error) {
 	}
 	if s.ParentID == "" {
 		s.TaskID = newID()
-		if err := insertTask(s.TaskID, s.Repo); err != nil {
+		if err := insertTask(s.TaskID, s.Repo, s.RequestedBy); err != nil {
 			return nil, err
 		}
 	}
