@@ -1,0 +1,92 @@
+## Context
+
+The source is the design note "c3po as an unshakeable harness", 8 December 2026. Nothing in it is built. Its description of c3po, nebula, and tesseract was taken from their READMEs and AGENTS.md files on that date, not from the code. Where this repository disagrees, this design trusts the repository and says so below.
+
+The shared names are Session, Step, Check, Lease, broker, and launcher. c3po, nebula, tesseract, and r2d2 stay Apps. c3po becomes the harness runtime: the launcher and the broker. The note assumes the harness contract (router, tools.md, donts.md, hooks, the App-repo template, evals) lives in its own repository. That is an assumption, recorded under Open, and this change does not create that repository.
+
+## Goals / Non-Goals
+
+**Goals:**
+
+- State the launcher and broker contract the other three Apps rely on.
+- Make slice 1 provable: a direct edit of a repo file from inside the sandbox fails, and `c3po ast patch` still lands through the broker.
+- Name the Session, Step, Check, and Lease fields that tesseract, nebula, and r2d2 refer to.
+
+**Non-Goals:**
+
+- Choosing the confinement mechanism. The requirement is confinement the process cannot drop.
+- Spawn limit numbers, survival-rate budgets, a hostname allowlist, or commit signing commands.
+- The rest of the data model as a requirement. It is the direction below.
+- Building anything. Every task is a later slice.
+
+## Decisions
+
+- **Contract, not mechanism.** The spec says what an agent can and cannot reach and who writes. Landlock, bubblewrap, or both is open.
+- **The broker is the only writer of a session worktree.** It runs outside the sandbox and writes only that Session's worktree. Inside, the worktree is read-only; scratch, build, and the agent's own state directory are writable.
+- **`c3po ast patch` becomes a client.** Its living spec is `ast/openspec/specs/file-boundary/spec.md`, so its delta sits in `ast/openspec/changes/adopt-harness-runtime/`. The hash check, the complexity gate, and the write move behind the broker with the same outcomes. The note says the broker applies every repo write; this change specifies `patch`, the slice 1 proof, and the read-only worktree. `create`, `append`, `delete`, `move`, and `apply` follow the same path and get their own deltas when they are built.
+- **Hooks are ergonomics.** The `agent-hook` capability in `ast/openspec` is not modified here. Under the harness, a hook only fails early and names the c3po command; the read-only worktree refuses the write whether or not a hook ran.
+- **Children come from the broker.** Inside a sandbox `claude`, `codex`, and `grok` resolve to the shim, which asks the broker for a child Session. A child has `parent_id`, its parent's Task, and writable paths and leases inside its parent's. Limits on depth, fan-out, and budget exist and the broker refuses past them; the numbers are open. The spawn and the merge are Steps.
+- **Leases are the broker's.** The broker hands out a port range, database name, tunnel name, or job and refuses a second claim of a name that is still unreleased for that kind. nebula serves the name; see its change `back-harness-credentials-and-leases`.
+- **Records stay in c3po's store.** One sqlite file, `$XDG_RUNTIME_DIR/c3po/c3po.sqlite`, with write-ahead logging and a busy timeout, rows tagged by session. nebula keep keeps backing it up with `nebula keep mark c3po <path>`.
+- **idealake.** idealake writes stay on c3po and go through the broker, serialized and attributed.
+- **Skills.** The skill write r2d2 calls (r2d2 change `save-skills-through-c3po`) is refused for an agent caller, and the skills directory is read-only inside a sandbox. A public skill stays in the skills git checkout. A private skill is a file in nebula s3, not in git and not in sql: bucket `skills`, key `private/<name>/SKILL.md`, and `private/<name>/<relative path>` for each other file in the skill directory. `c3po skills save --tier private` runs `nebula s3 make bucket skills` when `nebula s3 list` does not name the bucket, then `nebula s3 put <file> s3://skills/private/<name>/<file>` for each file, and deletes that skill's objects the directory no longer has. It calls only the existing s3 commands; nebula adds none. A private save takes no `--repo` and never reads or writes the checkout. An agent caller is still refused. Only save writes a private skill; remove, rename, and promote from the store are not built.
+
+## Data model direction
+
+This is the note's model. It is the direction, not a requirement of this change, except the Session, Step, Check, and Lease fields in the spec and the two invariants it states.
+
+- Agent: id, name, binary, state_dir, locked_settings, credential_vars, resume_command.
+- Task: id, repo, requested_at, ended_at, status (running, ended, abandoned).
+- Session: id, task_id, agent_id, parent_id (nullable), worktree, scratch_dir, tmux_pane, started_at, ended_at.
+- Lease: id, session_id, kind (port_range, database, tunnel, job), name, released_at.
+- ActionKind: id, name (edit, run, commit, push, spawn, merge, message, delete).
+- Step: id, session_id, action_kind_id, attempted_at, outcome (refused, executed).
+- FailureClass: id, name, budget (maximum acceptable survival rate).
+- Guard: id, name, kind (refuse, reverse, verify), failure_class_id, evidence, removal_condition.
+- Check: id, step_id, guard_id, result (allowed, refused, passed, failed), reversal_ref (nullable).
+- Review: id, task_id, reviewed_at, depth (sampled, full).
+- Error: id, step_id, failure_class_id, status (caught, survived), check_id or review_id.
+- Skill: id, name, tier, content hash; each Session records the skill hashes it was given.
+
+The other invariants in the note (an Error is caught or survived and never both; a Check's result fits its guard's kind; a child's task is its parent's) are the direction. Derived values, never stored: uncovered step, coverage gap, bypass, survival rate, trust. Starting FailureClasses: stale state, unknown blast radius, irreversible act, drift from the request, false "done", lost context, and runaway spawning.
+
+## Repository versus the note
+
+- The note lists "what c3po's store records today, compared with the data model" as unverified. Read from the code on 8 December 2026, the store has no Task, Session, Step, Check, Lease, Guard, or Error table. Its tables include `usage`, `idealake_topic`, `idealake_idea`, `google_token`, `gdrive_sync_entry`, `looptab_file`, `tui_session`, `tui_active`, `record`, and `meta`. This change does not claim that today's tables match the note.
+- `tui_session` already uses the word session for a screen's resumable place (`c3po __session`). A harness Session is a different thing and needs a table name that does not collide.
+- The `record` and `meta` tables in `c3po.sqlite` belong to nebula's tunnel (open change `screens-never-wait-and-keep-backups`), so the file already holds another App's rows.
+- The note says the `c3po ast status --json` pre-edit check is written out in nebula's and c3po's AGENTS.md. It is also in tesseract's AGENTS.md.
+- Today `c3po ast hook` is the only thing that denies a direct edit. Under this change it stops being the enforcement.
+
+## Not yet verified
+
+These are the note's assumptions. None is a requirement.
+
+- Landlock stops a confined process from tracing or signalling the broker when both run as the same user, on the Omarchy kernel in use.
+- Claude Code, Codex, and Grok Build each accept credentials injected at launch, with no browser login and no token written to their state directory.
+- Each agent runs correctly with a read-only install and locked settings files. Self-update is expected to fail inside and is done from outside.
+- An agent that sandboxes its own commands still works when nested inside the harness sandbox.
+- Each agent's non-interactive mode works under the shim, so an orchestrator can spawn it.
+- Each vendor's state directory tolerates several concurrent sessions.
+- How the orchestrator starts workers today: as a shell command, or by typing into tmux panes. The second is the tmux escape and is rerouted through the broker first.
+- What c3po's store records today, compared with the data model in the note (see above for what the code shows).
+
+## Risks / Trade-offs
+
+- Every guard costs speed and context on every task and encodes the weaknesses of today's models. That is why a Guard carries its evidence and its removal condition.
+- Root and the operator can always shake the harness off. The goal is that the agent cannot, and that the operator cannot by accident.
+- Tests and builds still run arbitrary code. The sandbox contains the damage but does not verify intent.
+- Reads are not routed. Only writes, network, and secrets go through the broker.
+- Until the network slice, curl and direct git push over HTTPS remain possible from inside. Until the signing slice, the remote does not reject an unsigned commit.
+- A latent error nothing detects has no row, so the survival rate is a lower bound; with no Reviews it reads zero and means nothing.
+
+## Open
+
+- Whether the harness contract lives in its own repo or inside c3po. The note assumes its own repo.
+- Landlock alone, or bubblewrap as well from slice 1.
+- Whether tesseract or the harness owns each agent settings file.
+- The spawn limits: depth, fan-out and budget.
+- The survival-rate budget per FailureClass, and how many tasks the operator reviews.
+- Which nebula store holds private skills. Decided: nebula s3, bucket `skills`, keys under `private/<name>/` (see Skills above).
+- How private skills are versioned, given that public ones get history from git.
+- Whether evals for a skill are stored beside it in the same tier.

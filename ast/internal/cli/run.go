@@ -26,6 +26,7 @@ import (
 	"github.com/ryangerardwilson/c3po/ast/internal/root"
 	"github.com/ryangerardwilson/c3po/ast/internal/trace"
 	"github.com/ryangerardwilson/c3po/ast/internal/version"
+	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 )
 
 const (
@@ -47,13 +48,23 @@ type Runner struct {
 	LoadConfig   func() (config.Config, string, error)
 	RootOverride string
 	Refresh      bool
+	// Broker is the harness broker socket. When it is set, patch is a
+	// request to the broker and this process writes nothing.
+	Broker string
+	// Confine sees the file a patch names and the hash the caller expects
+	// before anything is written. An error refuses the patch. The broker
+	// sets it to keep a patch inside the Session's worktree.
+	Confine func(path, expectHash string) error
+	// Only, when set, is the one command this runner accepts.
+	Only string
 }
 
 func NewRunner(out, errOut io.Writer) Runner {
-	return Runner{Out: out, Err: errOut, In: os.Stdin}
+	return Runner{Out: out, Err: errOut, In: os.Stdin, Broker: brokerwire.Socket()}
 }
 
 func (r Runner) Run(args []string) int {
+	all := args
 	args, rootFlag, err := stripRootFlag(args)
 	if err != nil {
 		return r.usage(err.Error())
@@ -86,6 +97,12 @@ func (r Runner) Run(args []string) int {
 	}
 	if cmd == "help" || cmd == "-h" || cmd == "--help" {
 		return r.helpCommand(rest)
+	}
+	if r.Only != "" && cmd != r.Only {
+		return r.usage(fmt.Sprintf("only c3po ast %s is accepted here, not %q", r.Only, cmd))
+	}
+	if cmd == "patch" && r.Broker != "" {
+		return r.forward(all)
 	}
 	err, ok := r.dispatchInspect(cmd, rest)
 	if !ok {
@@ -945,6 +962,11 @@ func (r Runner) cmdPatch(args []string) error {
 	abs, err := r.resolve(wsRoot, path)
 	if err != nil {
 		return err
+	}
+	if r.Confine != nil {
+		if err := r.Confine(abs, expectHash); err != nil {
+			return err
+		}
 	}
 	ops, err := r.patchOps(patchSource{
 		old: old, new: newText, oldFile: oldFile, newFile: newFile, opsFile: opsFile, stdin: stdin, all: all,

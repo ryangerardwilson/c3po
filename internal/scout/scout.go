@@ -13,6 +13,7 @@ import (
 	"github.com/ryangerardwilson/c3po/gcal"
 	"github.com/ryangerardwilson/c3po/gdrive"
 	"github.com/ryangerardwilson/c3po/gmail"
+	"github.com/ryangerardwilson/c3po/harness"
 	"github.com/ryangerardwilson/c3po/idealake"
 	"github.com/ryangerardwilson/c3po/internal/sqlxdb"
 	"github.com/ryangerardwilson/c3po/internal/tuisession"
@@ -23,6 +24,7 @@ import (
 	"github.com/ryangerardwilson/c3po/mess"
 	"github.com/ryangerardwilson/c3po/notify"
 	"github.com/ryangerardwilson/c3po/pass"
+	"github.com/ryangerardwilson/c3po/skills"
 	"github.com/ryangerardwilson/c3po/slack"
 	"github.com/ryangerardwilson/c3po/tunnel"
 )
@@ -38,13 +40,23 @@ var apps = map[string]runFunc{
 	"gcal":     gcal.Run,
 	"gdrive":   gdrive.Run,
 	"gmail":    gmail.Run,
+	"harness":  harness.Run,
 	"idealake": idealake.Run,
 	"looptab":  looptab.Command,
 	"mess":     mess.Run,
 	"notify":   notify.Run,
 	"pass":     pass.Run,
+	"skills":   skills.Run,
 	"slack":    slack.Run,
 	"tunnel":   tunnel.Run,
+}
+
+// launchers start an agent inside the harness. Their arguments go to the
+// agent unchanged, so help for them is the launcher's.
+var launchers = map[string]runFunc{
+	"claude": harness.Agent("claude"),
+	"codex":  harness.Agent("codex"),
+	"grok":   harness.Agent("grok"),
 }
 
 // Main runs c3po from process arguments.
@@ -57,6 +69,8 @@ func Main(args []string) int {
 		case "__usage-restore":
 			usage.RestoreRuntime()
 			return 0
+		case "__confine":
+			return harness.ConfineMain(args[2:], os.Stderr)
 		case "__session":
 			return tuisession.Command(args[2:], os.Stdout, os.Stderr)
 		case "__snapshot":
@@ -122,6 +136,9 @@ func c3po(args []string, stdout, stderr io.Writer) int {
 }
 
 func runApp(args []string, stdout, stderr io.Writer) int {
+	if launch, ok := launchers[args[0]]; ok {
+		return launch(args[1:], stdout, stderr)
+	}
 	run, ok := apps[args[0]]
 	if !ok {
 		fmt.Fprintf(stderr, "unknown command %q\n", args[0])

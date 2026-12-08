@@ -1,0 +1,51 @@
+## 1. One agent, files only
+
+- [x] 1.1 `c3po claude` confines itself before it execs Claude Code, with a mechanism the process cannot drop (Landlock alone or with bubblewrap is open)
+- [x] 1.2 Start the broker outside the sandbox and route `c3po ast patch` inside the sandbox to it; the broker does the hash check, the complexity gate, and the write
+- [x] 1.3 A test that `sed -i` on a repo file from inside the sandbox fails and leaves the file unchanged
+- [x] 1.4 Native hooks fail early and name the c3po command
+- [x] 1.5 `GOWORK=off go test ./...`
+
+## 2. Sessions
+
+- [x] 2.1 One git worktree, scratch directory, and build directory per Session; the broker writes only that worktree
+- [x] 2.2 Exit reconcile reports a file whose hash differs from the last hash the broker recorded
+- [x] 2.3 Session, Step, and Check tables in c3po's sqlite, tagged by Session, under a name that does not collide with `tui_session`; the file stays under `nebula keep mark c3po`
+- [x] 2.4 Refused-Step and Guard invariants enforced on write, with tests
+
+## 3. Credentials and shims
+
+- [x] 3.1 The launcher reads agent credentials through nebula crypt on the broker side and injects them only into the agent it starts
+- [x] 3.2 PATH shims for `claude`, `codex`, and `grok`, including the commands tesseract restore emits
+- [x] 3.3 The 1Password token, the git signing key, and the tmux, systemd user bus, D-Bus, Docker, SSH agent, and Wayland sockets are not visible inside
+
+## 4. Remaining agents
+
+- [x] 4.1 Agent profiles for Codex and Grok Build: binary, state directory, locked settings files, credential variables, model endpoints, resume command, native hooks
+
+## 5. Child sessions
+
+- [x] 5.1 The shim inside a Session asks the broker for a child; the child has `parent_id`, its parent's Task, and nothing wider than its parent
+- [ ] 5.2 Spawn limits on depth, fan-out, and budget (numbers open); the broker refuses past them
+- [x] 5.3 Merge of a child branch is a Step verified on the merged result; the broker gives the parent the child's reconcile and check result
+
+## 6. Leases
+
+- [x] 6.1 Port range, database, tunnel, and job Leases per Session; a second unreleased claim of a name is refused
+- [x] 6.2 Database names through nebula sql and tunnel names through nebula tunnel, requested by the broker
+
+## 7. Signed commits
+
+- [ ] 7.1 The broker signs commits and the remote rejects unsigned ones (a later slice; commands not specified here)
+
+## 8. Network allowlist
+
+- [ ] 8.1 A network namespace with a proxy in the broker (a later slice; network stays open until then, and no hostname list is specified here)
+
+## 9. Reviews and the survival rate
+
+- [ ] 9.1 Operator Reviews recorded, and the survival rate reported per FailureClass against its budget (budgets open)
+
+## 10. Harness repo
+
+- [ ] 10.1 Move the shared rules, including the `c3po ast status --json` pre-edit check, out of this repo's AGENTS.md once the harness repo question is decided

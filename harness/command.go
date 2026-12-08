@@ -1,0 +1,154 @@
+// Package harness is the harness runtime: the launcher that is the only way
+// an agent starts (c3po claude, c3po codex, c3po grok), the broker outside
+// the sandbox that is the only writer of a Session's worktree, Sessions and
+// their children, Leases, and the records the broker writes to c3po's
+// sqlite.
+package harness
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"syscall"
+
+	"github.com/ryangerardwilson/c3po/harness/internal/landlock"
+	"github.com/ryangerardwilson/c3po/internal/brokerwire"
+)
+
+// NewBroker is the broker for this machine: the running c3po binary, the
+// harness config, sessions under $XDG_STATE_HOME/c3po/harness, and sockets
+// under $XDG_RUNTIME_DIR/c3po/harness.
+func NewBroker() (*Broker, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	host := HostFromEnv()
+	cfg, err := LoadConfig(ConfigPath(host.Home))
+	if err != nil {
+		return nil, err
+	}
+	state := os.Getenv("XDG_STATE_HOME")
+	if !filepath.IsAbs(state) {
+		state = filepath.Join(host.Home, ".local", "state")
+	}
+	run := host.RuntimeDir
+	if run == "" {
+		run = filepath.Join(os.TempDir(), fmt.Sprintf("c3po-%d", host.UID))
+	}
+	return &Broker{
+		Self: self, Host: host, Config: cfg, Env: os.Environ(),
+		Root:    filepath.Join(state, "c3po", "harness"),
+		Sockets: filepath.Join(run, "c3po", "harness"),
+	}, nil
+}
+
+// Agent is the command for c3po claude, codex, or grok.
+func Agent(name string) func([]string, io.Writer, io.Writer) int {
+	return func(args []string, stdout, stderr io.Writer) int {
+		b, err := NewBroker()
+		if err != nil {
+			fmt.Fprintln(stderr, "c3po:", err)
+			return 1
+		}
+		dir, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintln(stderr, "c3po:", err)
+			return 1
+		}
+		l := Launcher{Broker: b, Dir: dir, Stdin: os.Stdin, Stdout: stdout, Stderr: stderr}
+		return l.Launch(name, args)
+	}
+}
+
+const helpText = `c3po harness
+the launcher's broker, from inside a Session, and its setup outside
+
+  c3po harness shims <dir>
+    write the claude, codex, and grok shims into dir; with dir first on
+    PATH the bare names run c3po claude, c3po codex, and c3po grok
+  c3po harness spawn <agent> [--writable <path>]... [--lease <kind>:<name>]... [-- args...]
+    ask the broker for a child Session (inside a Session)
+  c3po harness merge <child-session>
+    merge a closed child's branch into this Session's worktree (inside a Session)
+  c3po harness lease <port_range|database|tunnel|job> <name> [--port <port>]
+  c3po harness release <kind> <name>
+    take or give back a Lease (inside a Session)
+  c3po harness gaps
+    print what this kernel's Landlock cannot enforce
+`
+
+// Run is c3po harness.
+func Run(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprint(stdout, helpText)
+		return 0
+	}
+	switch args[0] {
+	case "shims":
+		return shimsCommand(args[1:], stdout, stderr)
+	case "gaps":
+		fmt.Fprintf(stdout, "landlock abi %d\n", landlock.ABI())
+		for _, gap := range landlock.Gaps() {
+			fmt.Fprintln(stdout, gap)
+		}
+		return 0
+	case "spawn", "merge", "lease", "release":
+		return toBroker(args[0], args[1:], stdout, stderr)
+	}
+	fmt.Fprintf(stderr, "c3po harness: unknown command %q\n", args[0])
+	fmt.Fprint(stderr, helpText)
+	return 2
+}
+
+// toBroker sends a request to this Session's broker. Outside a Session
+// there is none.
+func toBroker(op string, args []string, stdout, stderr io.Writer) int {
+	sock := brokerwire.Socket()
+	if sock == "" {
+		fmt.Fprintf(stderr, "c3po harness %s: not inside a harness Session\n", op)
+		return 1
+	}
+	dir, _ := os.Getwd()
+	code, err := brokerwire.Call(sock, brokerwire.Request{Op: op, Args: args, Dir: dir}, stdout, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "c3po:", err)
+	}
+	return code
+}
+
+// ConfineMain is c3po __confine <policy> -- <program> [args...]. It confines
+// this process with Landlock and executes program in its place, so the
+// program and everything it starts stay confined. It refuses to run the
+// program unconfined.
+func ConfineMain(args []string, stderr io.Writer) int {
+	if len(args) < 3 || args[1] != "--" {
+		fmt.Fprintln(stderr, "usage: c3po __confine <policy-json> -- <program> [args...]")
+		return 2
+	}
+	var p landlock.Policy
+	if err := json.Unmarshal([]byte(args[0]), &p); err != nil {
+		fmt.Fprintln(stderr, "c3po: sandbox policy:", err)
+		return 2
+	}
+	bin, err := exec.LookPath(args[2])
+	if err != nil {
+		fmt.Fprintln(stderr, "c3po:", err)
+		return 127
+	}
+	runtime.LockOSThread()
+	for _, gap := range landlock.Gaps() {
+		fmt.Fprintln(stderr, "c3po: sandbox:", gap)
+	}
+	if err := landlock.Restrict(p); err != nil {
+		fmt.Fprintln(stderr, "c3po: sandbox:", err)
+		return 1
+	}
+	err = syscall.Exec(bin, args[2:], os.Environ())
+	fmt.Fprintln(stderr, "c3po: exec:", err)
+	return 127
+}

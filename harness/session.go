@@ -1,0 +1,152 @@
+package harness
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// Session is one agent launch: its own git worktree, scratch directory, and
+// build directory, and one broker socket.
+type Session struct {
+	ID       string
+	TaskID   string
+	ParentID string
+	Agent    string
+	Repo     string
+	Worktree string
+	Branch   string
+	Base     string
+	Scratch  string
+	Build    string
+	Pane     string
+	Socket   string
+	Depth    int
+	// Extra are writable paths the parent granted the child.
+	Extra   []string
+	profile Profile
+	ended   bool
+}
+
+// openSpec is what a new Session is made from. Repo is the git root for a
+// top-level Session; a child takes its parent's.
+type openSpec struct {
+	Profile Profile
+	Repo    string
+	Parent  *Session
+	Extra   []string
+	Pane    string
+}
+
+func newID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// open makes the Session's directories and worktree and records it. A
+// top-level Session starts a Task; a child shares its parent's Task, and
+// its scratch and build directories sit inside its parent's scratch.
+func (b *Broker) open(o openSpec) (*Session, error) {
+	id := newID()
+	s := &Session{ID: id, Agent: o.Profile.Name, Repo: o.Repo, Pane: o.Pane, Extra: o.Extra, profile: o.Profile}
+	home := filepath.Join(b.Root, "sessions", id)
+	s.Worktree = filepath.Join(home, "worktree")
+	s.Scratch, s.Build = filepath.Join(home, "scratch"), filepath.Join(home, "build")
+	s.Branch = "c3po/" + id
+	s.Socket = filepath.Join(b.Sockets, id, "broker.sock")
+	from := o.Repo
+	if p := o.Parent; p != nil {
+		s.TaskID, s.ParentID, s.Repo, s.Depth = p.TaskID, p.ID, p.Repo, p.Depth+1
+		s.Scratch = filepath.Join(p.Scratch, "children", id, "scratch")
+		s.Build = filepath.Join(p.Scratch, "children", id, "build")
+		from = p.Worktree
+	}
+	base, err := git(from, "rev-parse", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	s.Base = base
+	if err := s.makeDirs(); err != nil {
+		return nil, err
+	}
+	if _, err := git(s.Repo, "worktree", "add", "--quiet", "-b", s.Branch, s.Worktree, s.Base); err != nil {
+		return nil, err
+	}
+	if s.ParentID == "" {
+		s.TaskID = newID()
+		if err := insertTask(s.TaskID, s.Repo); err != nil {
+			return nil, err
+		}
+	}
+	return s, insertSession(s)
+}
+
+func (s *Session) makeDirs() error {
+	for _, dir := range []string{filepath.Dir(s.Worktree), filepath.Join(s.Scratch, "tmp"), s.Build, filepath.Dir(s.Socket)} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// within reports whether path, with symlinks resolved, is root or inside it.
+func within(root, path string) bool {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+}
+
+// fileHash is the SHA-256 of a file's bytes, the hash c3po ast prints, or ""
+// when there is no file.
+func fileHash(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// git runs git in dir with prompts off and returns trimmed stdout.
+func git(dir string, args ...string) (string, error) {
+	out, err := gitRaw(dir, args...)
+	return strings.TrimSpace(out), err
+}
+
+func gitRaw(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return stdout.String(), fmt.Errorf("git %s: %s", args[0], msg)
+	}
+	return stdout.String(), nil
+}
+
+// repoRoot is the git root that holds dir.
+func repoRoot(dir string) (string, error) {
+	root, err := git(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", errors.New("c3po starts an agent only inside a git repository: " + err.Error())
+	}
+	return root, nil
+}

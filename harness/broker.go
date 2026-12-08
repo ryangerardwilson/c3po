@@ -1,0 +1,231 @@
+package harness
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync"
+
+	"github.com/ryangerardwilson/c3po/ast"
+	"github.com/ryangerardwilson/c3po/internal/brokerwire"
+)
+
+// Broker runs outside every sandbox and is the only writer of its Sessions'
+// worktrees. It listens on one socket per Session, so a request names its
+// Session by the socket it arrives on, and it records each request as a
+// Step with its Checks.
+type Broker struct {
+	// Self is the c3po binary; c3po __confine starts each sandbox.
+	Self string
+	// Root holds each Session's worktree, scratch, and build directories.
+	Root string
+	// Sockets holds one directory per Session with its broker socket.
+	Sockets string
+	Host    Host
+	Config  Config
+	// Env is the environment an agent's is made from.
+	Env []string
+
+	mu        sync.Mutex // one write at a time
+	listeners map[string]net.Listener
+}
+
+// listen starts serving the Session's socket.
+func (b *Broker) listen(s *Session) error {
+	_ = os.Remove(s.Socket)
+	l, err := net.Listen("unix", s.Socket)
+	if err != nil {
+		return err
+	}
+	b.mu.Lock()
+	if b.listeners == nil {
+		b.listeners = map[string]net.Listener{}
+	}
+	b.listeners[s.ID] = l
+	b.mu.Unlock()
+	go func() { _ = brokerwire.Serve(l, b.handler(s)) }()
+	return nil
+}
+
+func (b *Broker) stop(s *Session) {
+	b.mu.Lock()
+	l := b.listeners[s.ID]
+	delete(b.listeners, s.ID)
+	b.mu.Unlock()
+	if l != nil {
+		_ = l.Close()
+	}
+	_ = os.RemoveAll(filepath.Dir(s.Socket))
+}
+
+func (b *Broker) handler(s *Session) brokerwire.Handler {
+	return func(req brokerwire.Request, stdout, stderr io.Writer) int {
+		switch req.Op {
+		case "patch":
+			return b.patch(s, req, stdout, stderr)
+		case "spawn":
+			return b.spawn(s, req, stdout, stderr)
+		case "merge":
+			return b.merge(s, req, stdout, stderr)
+		case "lease":
+			return b.lease(s, req.Args, stdout, stderr)
+		case "release":
+			return b.release(s, req.Args, stdout, stderr)
+		}
+		fmt.Fprintf(stderr, "c3po: the broker does not do %q\n", req.Op)
+		return 2
+	}
+}
+
+// patch runs c3po ast patch for the Session with the same output and exit
+// status it has outside a sandbox. The broker writes only inside the
+// Session's worktree, and records the request as an edit Step.
+func (b *Broker) patch(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var target, refusal string
+	confine := func(path, expectHash string) error {
+		target = path
+		if !within(s.Worktree, path) {
+			refusal = "worktree"
+			return fmt.Errorf("%s is outside this Session's worktree %s; the broker writes only there", path, s.Worktree)
+		}
+		if fileHash(path) != expectHash {
+			refusal = "hash"
+		}
+		return nil
+	}
+	code := ast.ServePatch(req.Args, req.Dir, bytes.NewReader(req.Stdin), confine, stdout, stderr)
+	if err := b.recordPatch(s, target, refusal, code); err != nil {
+		fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
+	}
+	return code
+}
+
+// recordPatch writes the edit Step. A written file's new hash becomes the
+// last hash the broker recorded for it.
+func (b *Broker) recordPatch(s *Session, target, refusal string, code int) error {
+	rel := target
+	if r, err := filepath.Rel(s.Worktree, target); err == nil && within(s.Worktree, target) {
+		rel = r
+	}
+	if code == 0 {
+		checks := []Check{{Name: "worktree", Result: "allowed"}, {Name: "hash", Result: "passed"}, {Name: "cc_gate", Result: "passed"}}
+		if err := recordStep(s.ID, "edit", "executed", rel, checks); err != nil {
+			return err
+		}
+		return recordFiles(s.ID, map[string]string{rel: fileHash(target)})
+	}
+	switch {
+	case target == "":
+		refusal = "usage"
+	case refusal == "":
+		refusal = "patch"
+	}
+	return refuseStep(s.ID, "edit", rel, refusal, fmt.Sprintf("exit %d", code))
+}
+
+// confined is the command that runs argv inside the Session's sandbox, in
+// dir, with env.
+func (b *Broker) confined(s *Session, dir string, env, argv []string) (*exec.Cmd, error) {
+	policy, err := json.Marshal(s.policy(b.Host))
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(b.Self, append([]string{"__confine", string(policy), "--"}, argv...)...)
+	cmd.Dir = dir
+	cmd.Env = env
+	return cmd, nil
+}
+
+// sessionEnv is the agent environment for s, with its credentials.
+func (b *Broker) sessionEnv(s *Session) ([]string, error) {
+	creds, err := loadCredentials(or(b.Config.Crypt, "nebula"), s.profile)
+	if err != nil {
+		return nil, err
+	}
+	return s.agentEnv(b.Env, b.Config.allCredentials(b.Host.Home), creds), nil
+}
+
+// exitCode is the exit status of a finished command.
+func exitCode(err error) int {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode()
+	}
+	if err != nil {
+		return 1
+	}
+	return 0
+}
+
+// Closed is what the broker found when a Session closed.
+type Closed struct {
+	Bypass []string
+	Checks []Check
+}
+
+// close stops the Session's socket, reports every worktree file the broker
+// did not write as a bypass, runs the closing checks, and closes the
+// Session and its Leases.
+func (b *Broker) close(s *Session) (Closed, error) {
+	b.stop(s)
+	var out Closed
+	bypass, err := reconcile(s)
+	if err != nil {
+		return out, err
+	}
+	out.Bypass = bypass
+	out.Checks = b.runChecks(s, s.Worktree)
+	if len(out.Checks) > 0 {
+		if err := recordStep(s.ID, "run", "executed", "closing checks", out.Checks); err != nil {
+			return out, err
+		}
+	}
+	return out, endSession(s)
+}
+
+// runChecks runs each configured check confined to s, in dir.
+func (b *Broker) runChecks(s *Session, dir string) []Check {
+	var out []Check
+	for _, check := range b.Config.Checks {
+		env := s.agentEnv(b.Env, b.Config.allCredentials(b.Host.Home), nil)
+		cmd, err := b.confined(s, dir, env, []string{"/bin/sh", "-c", check})
+		result, detail := "passed", ""
+		if err == nil {
+			var buf bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &buf, &buf
+			err = cmd.Run()
+			detail = tail(buf.String(), 400)
+		}
+		if err != nil {
+			result = "failed"
+			detail = err.Error() + ": " + detail
+		}
+		out = append(out, Check{Name: check, Result: result, Detail: detail})
+	}
+	return out
+}
+
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[len(s)-n:]
+}
+
+// report prints what a close found.
+func report(w io.Writer, s *Session, c Closed) {
+	for _, path := range c.Bypass {
+		fmt.Fprintf(w, "c3po: session %s: bypass: %s changed outside the broker\n", s.ID, path)
+	}
+	for _, check := range c.Checks {
+		fmt.Fprintf(w, "c3po: session %s: check %s: %s\n", s.ID, check.Name, check.Result)
+	}
+}

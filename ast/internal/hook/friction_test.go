@@ -71,6 +71,7 @@ func TestHookReducesAgentFriction(t *testing.T) {
 		{"git mv names move", sh("git mv a.go b.go"), "deny", "c3po ast move"},
 		{"mv names move", sh("mv a.go b.go"), "deny", "c3po ast move"},
 		{"rm names delete", sh("rm a.go"), "deny", "c3po ast delete"},
+		{"sed in place names patch", sh("sed " + "-i 's/a/b/' a.go"), "deny", "c3po ast patch <file> --expect-hash"},
 		{"edit names --stdin", Request{ToolName: "Edit", ToolInput: map[string]any{"file_path": "@a.go"}}, "deny", "--new-file <f> or --stdin"},
 		{"edit names --old-file", Request{ToolName: "Edit", ToolInput: map[string]any{"file_path": "@a.go"}}, "deny", "--old-file <f>"},
 		{"gofmt -w", sh("gofmt -w a.go"), "deny", "c3po ast apply"},

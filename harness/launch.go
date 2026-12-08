@@ -1,0 +1,162 @@
+package harness
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+
+	"github.com/ryangerardwilson/c3po/internal/brokerwire"
+)
+
+// Launcher starts one agent: c3po claude, c3po codex, or c3po grok.
+type Launcher struct {
+	Broker *Broker
+	// Dir is where the operator ran the command.
+	Dir    string
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+}
+
+// Launch starts agent with args unchanged. Inside a Session it asks the
+// broker for a child instead. Outside, it opens a Session, starts the
+// broker on its socket, runs the agent confined in the Session's worktree
+// with its credentials, and on exit reconciles and closes the Session. The
+// exit status is the agent's.
+func (l Launcher) Launch(agent string, args []string) int {
+	if sock := brokerwire.Socket(); sock != "" && os.Getenv(brokerwire.SessionEnv) != "" {
+		req := brokerwire.Request{Op: "spawn", Args: append([]string{agent, "--"}, args...), Dir: l.Dir}
+		code, err := brokerwire.Call(sock, req, l.Stdout, l.Stderr)
+		if err != nil {
+			fmt.Fprintln(l.Stderr, "c3po:", err)
+		}
+		return code
+	}
+	b := l.Broker
+	p, ok := b.Config.Profile(agent, b.Host.Home)
+	if !ok {
+		fmt.Fprintf(l.Stderr, "c3po: unknown agent %q\n", agent)
+		return 2
+	}
+	repo, err := repoRoot(l.Dir)
+	if err != nil {
+		fmt.Fprintln(l.Stderr, "c3po:", err)
+		return 1
+	}
+	s, err := b.open(openSpec{Profile: p, Repo: repo, Pane: os.Getenv("TMUX_PANE")})
+	if err != nil {
+		fmt.Fprintln(l.Stderr, "c3po: session:", err)
+		return 1
+	}
+	code := l.serve(s, repo, args)
+	closed, err := b.close(s)
+	if err != nil {
+		fmt.Fprintln(l.Stderr, "c3po: close:", err)
+	}
+	report(l.Stderr, s, closed)
+	return code
+}
+
+func (l Launcher) serve(s *Session, repo string, args []string) int {
+	if err := l.Broker.listen(s); err != nil {
+		fmt.Fprintln(l.Stderr, "c3po: broker:", err)
+		return 1
+	}
+	dir := s.Worktree
+	if rel, err := filepath.Rel(repo, l.Dir); err == nil && !strings.HasPrefix(rel, "..") {
+		dir = filepath.Join(s.Worktree, rel)
+	}
+	return l.Broker.runAgent(s, dir, args, l.Stdin, l.Stdout, l.Stderr)
+}
+
+// runAgent runs the Session's agent confined, in dir, and returns its exit
+// status. The launcher outlives an interrupt so it can close the Session.
+func (b *Broker) runAgent(s *Session, dir string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	bin, err := agentBinary(s.profile.Binary, os.Getenv("PATH"))
+	if err != nil {
+		fmt.Fprintln(stderr, "c3po:", err)
+		return 127
+	}
+	env, err := b.sessionEnv(s)
+	if err != nil {
+		fmt.Fprintln(stderr, "c3po: credentials:", err)
+		return 1
+	}
+	cmd, err := b.confined(s, dir, env, append([]string{bin}, args...))
+	if err != nil {
+		fmt.Fprintln(stderr, "c3po:", err)
+		return 1
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	signals := make(chan os.Signal, 4)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(signals)
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintln(stderr, "c3po:", err)
+		return 1
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	for {
+		select {
+		case sig := <-signals:
+			if sig != os.Interrupt {
+				_ = cmd.Process.Signal(sig)
+			}
+		case err := <-done:
+			return exitCode(err)
+		}
+	}
+}
+
+// shimMarker is in every shim c3po writes. The launcher never resolves an
+// agent to a shim, or it would start itself.
+const shimMarker = "# c3po shim"
+
+// agentBinary is the agent's program: an absolute path as given, or the
+// first match on path that is not a c3po shim.
+func agentBinary(name, path string) (string, error) {
+	if filepath.IsAbs(name) {
+		return name, nil
+	}
+	for _, dir := range filepath.SplitList(path) {
+		candidate := filepath.Join(dir, name)
+		info, err := os.Stat(candidate)
+		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 || isShim(candidate) {
+			continue
+		}
+		return candidate, nil
+	}
+	return "", errors.New(name + " is not on PATH outside the c3po shims")
+}
+
+func isShim(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 256)
+	n, _ := io.ReadFull(f, head)
+	return bytes.Contains(head[:n], []byte(shimMarker))
+}
+
+// LauncherHelp is the help for c3po claude, codex, and grok.
+const LauncherHelp = `c3po claude|codex|grok [args...]
+start an agent inside the harness
+
+  The arguments go to the agent unchanged. Each launch opens a Session with
+  its own git worktree, scratch directory, and build directory, and starts
+  the broker, the only writer of that worktree. The agent runs under
+  Landlock: the worktree is read-only, secrets and escape sockets are
+  hidden, and c3po ast patch goes through the broker. Credentials come from
+  nebula crypt load <vault> ([agents.<name>] vault in the harness config).
+  On exit the broker reports each file changed outside it as a bypass.
+  Inside a Session, the same command asks the broker for a child Session.
+`

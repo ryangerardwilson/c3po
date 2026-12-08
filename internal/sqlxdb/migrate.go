@@ -190,8 +190,121 @@ func migrations() []migration {
 			"  id TEXT PRIMARY KEY CHECK (id <> ''),\n" +
 			"  applied INTEGER NOT NULL\n" +
 			") STRICT"},
+		// The harness broker's records: Tasks, Sessions, Steps, Checks,
+		// Guards, Errors, Leases, and the last hash the broker recorded
+		// for each worktree file. Every row names its Session; harness_
+		// keeps the names apart from tui_session. Probability and trust are
+		// derived and have no column. Rollback: drop the harness_ tables;
+		// the previous binary does not read them.
+		{13, "harness-records", harnessTables + harnessRules},
 	}
 }
+
+const harnessTables = "" +
+	"CREATE TABLE IF NOT EXISTS harness_task (\n" +
+	"  id TEXT PRIMARY KEY CHECK (id <> ''),\n" +
+	"  repo TEXT NOT NULL CHECK (repo <> ''),\n" +
+	"  requested_at INTEGER NOT NULL,\n" +
+	"  ended_at INTEGER,\n" +
+	"  status TEXT NOT NULL CHECK (status IN ('running', 'ended', 'abandoned'))\n" +
+	") STRICT;\n" +
+	"CREATE TABLE IF NOT EXISTS harness_session (\n" +
+	"  id TEXT PRIMARY KEY CHECK (id <> ''),\n" +
+	"  task_id TEXT NOT NULL REFERENCES harness_task(id),\n" +
+	"  agent TEXT NOT NULL CHECK (agent <> ''),\n" +
+	"  parent_id TEXT REFERENCES harness_session(id),\n" +
+	"  repo TEXT NOT NULL,\n" +
+	"  worktree TEXT NOT NULL UNIQUE CHECK (worktree <> ''),\n" +
+	"  branch TEXT NOT NULL,\n" +
+	"  base TEXT NOT NULL,\n" +
+	"  scratch_dir TEXT NOT NULL,\n" +
+	"  build_dir TEXT NOT NULL,\n" +
+	"  tmux_pane TEXT NOT NULL DEFAULT '',\n" +
+	"  started_at INTEGER NOT NULL,\n" +
+	"  ended_at INTEGER\n" +
+	") STRICT;\n" +
+	"CREATE TABLE IF NOT EXISTS harness_step (\n" +
+	"  id INTEGER PRIMARY KEY,\n" +
+	"  session_id TEXT NOT NULL REFERENCES harness_session(id),\n" +
+	"  action TEXT NOT NULL CHECK (action IN ('edit', 'run', 'commit', 'push', 'spawn', 'merge', 'message', 'delete')),\n" +
+	"  attempted_at INTEGER NOT NULL,\n" +
+	"  outcome TEXT NOT NULL CHECK (outcome IN ('refused', 'executed')),\n" +
+	"  detail TEXT NOT NULL DEFAULT ''\n" +
+	") STRICT;\n" +
+	"CREATE TABLE IF NOT EXISTS harness_guard (\n" +
+	"  id INTEGER PRIMARY KEY,\n" +
+	"  name TEXT NOT NULL UNIQUE CHECK (name <> ''),\n" +
+	"  kind TEXT NOT NULL CHECK (kind IN ('refuse', 'reverse', 'verify')),\n" +
+	"  failure_class TEXT NOT NULL CHECK (failure_class <> ''),\n" +
+	"  evidence TEXT NOT NULL CHECK (trim(evidence) <> ''),\n" +
+	"  removal_condition TEXT NOT NULL CHECK (trim(removal_condition) <> '')\n" +
+	") STRICT;\n" +
+	"CREATE TABLE IF NOT EXISTS harness_check (\n" +
+	"  id INTEGER PRIMARY KEY,\n" +
+	"  session_id TEXT NOT NULL REFERENCES harness_session(id),\n" +
+	"  step_id INTEGER NOT NULL REFERENCES harness_step(id),\n" +
+	"  guard_id INTEGER REFERENCES harness_guard(id),\n" +
+	"  name TEXT NOT NULL CHECK (name <> ''),\n" +
+	"  result TEXT NOT NULL CHECK (result IN ('allowed', 'refused', 'passed', 'failed')),\n" +
+	"  reversal_ref TEXT,\n" +
+	"  detail TEXT NOT NULL DEFAULT ''\n" +
+	") STRICT;\n" +
+	"CREATE TABLE IF NOT EXISTS harness_error (\n" +
+	"  id INTEGER PRIMARY KEY,\n" +
+	"  session_id TEXT NOT NULL REFERENCES harness_session(id),\n" +
+	"  step_id INTEGER NOT NULL REFERENCES harness_step(id),\n" +
+	"  failure_class TEXT NOT NULL CHECK (failure_class <> ''),\n" +
+	"  status TEXT NOT NULL CHECK (status IN ('caught', 'survived')),\n" +
+	"  check_id INTEGER REFERENCES harness_check(id)\n" +
+	") STRICT;\n" +
+	"CREATE TABLE IF NOT EXISTS harness_lease (\n" +
+	"  id INTEGER PRIMARY KEY,\n" +
+	"  session_id TEXT NOT NULL REFERENCES harness_session(id),\n" +
+	"  kind TEXT NOT NULL CHECK (kind IN ('port_range', 'database', 'tunnel', 'job')),\n" +
+	"  name TEXT NOT NULL CHECK (name <> ''),\n" +
+	"  parent_lease_id INTEGER REFERENCES harness_lease(id),\n" +
+	"  granted_at INTEGER NOT NULL,\n" +
+	"  released_at INTEGER\n" +
+	") STRICT;\n" +
+	"CREATE UNIQUE INDEX IF NOT EXISTS harness_lease_held ON harness_lease(kind, name) " +
+	"WHERE released_at IS NULL AND parent_lease_id IS NULL;\n" +
+	"CREATE TABLE IF NOT EXISTS harness_file (\n" +
+	"  session_id TEXT NOT NULL REFERENCES harness_session(id),\n" +
+	"  path TEXT NOT NULL CHECK (path <> ''),\n" +
+	"  hash TEXT NOT NULL,\n" +
+	"  PRIMARY KEY (session_id, path)\n" +
+	") STRICT;\n"
+
+// harnessRules are the invariants a row cannot break: a child has its
+// parent's task, a refused step has exactly one check and it is refused, no
+// error points at a refused step, a step's outcome and a check's result do
+// not change, and a child's lease sits inside an unreleased lease of its
+// parent.
+const harnessRules = "" +
+	"CREATE TRIGGER IF NOT EXISTS harness_session_task BEFORE INSERT ON harness_session " +
+	"WHEN NEW.parent_id IS NOT NULL AND NEW.task_id IS NOT (SELECT task_id FROM harness_session WHERE id = NEW.parent_id) " +
+	"BEGIN SELECT RAISE(ABORT, 'a child session has its parent''s task'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_step_outcome BEFORE UPDATE OF outcome, session_id ON harness_step " +
+	"BEGIN SELECT RAISE(ABORT, 'a step''s outcome does not change'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_check_refused BEFORE INSERT ON harness_check " +
+	"WHEN (SELECT outcome FROM harness_step WHERE id = NEW.step_id) = 'refused' " +
+	"AND (NEW.result <> 'refused' OR EXISTS (SELECT 1 FROM harness_check WHERE step_id = NEW.step_id)) " +
+	"BEGIN SELECT RAISE(ABORT, 'a refused step has exactly one check, and its result is refused'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_check_session BEFORE INSERT ON harness_check " +
+	"WHEN NEW.session_id IS NOT (SELECT session_id FROM harness_step WHERE id = NEW.step_id) " +
+	"BEGIN SELECT RAISE(ABORT, 'a check is tagged with its step''s session'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_check_result BEFORE UPDATE OF result, step_id, session_id ON harness_check " +
+	"BEGIN SELECT RAISE(ABORT, 'a check''s result does not change'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_check_kept BEFORE DELETE ON harness_check " +
+	"WHEN (SELECT outcome FROM harness_step WHERE id = OLD.step_id) = 'refused' " +
+	"BEGIN SELECT RAISE(ABORT, 'a refused step keeps its check'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_error_refused BEFORE INSERT ON harness_error " +
+	"WHEN (SELECT outcome FROM harness_step WHERE id = NEW.step_id) = 'refused' " +
+	"BEGIN SELECT RAISE(ABORT, 'no error points at a refused step'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_lease_inside BEFORE INSERT ON harness_lease " +
+	"WHEN NEW.parent_lease_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM harness_lease p JOIN harness_session s ON s.id = NEW.session_id " +
+	"WHERE p.id = NEW.parent_lease_id AND p.session_id = s.parent_id AND p.kind = NEW.kind AND p.released_at IS NULL) " +
+	"BEGIN SELECT RAISE(ABORT, 'a child''s lease sits inside an unreleased lease of its parent'); END"
 
 // gdriveStateMove copies Drive sync state records into gdrive_sync_entry and
 // removes them. The legacy file import runs it again after importing.
