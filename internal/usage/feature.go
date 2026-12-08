@@ -261,7 +261,7 @@ func gmailFeature(args []string) string {
 		return "gmail"
 	}
 	switch strings.ToLower(args[1]) {
-	case "contacts", "preview", "send", "list", "reply", "open", "inspect", "mark", "delete", "spam":
+	case "contacts", "preview", "send", "draft", "list", "reply", "open", "inspect", "mark", "delete", "spam":
 		return "gmail " + strings.ToLower(args[1])
 	case "inspect-spam":
 		return "gmail inspect-spam"

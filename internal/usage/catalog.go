@@ -78,6 +78,7 @@ var Catalog = []string{
 	"gmail contacts",
 	"gmail preview",
 	"gmail send",
+	"gmail draft",
 	"gmail list",
 	"gmail reply",
 	"gmail open",

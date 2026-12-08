@@ -55,6 +55,7 @@ func TestFeatureNames(t *testing.T) {
 		{[]string{"c3po", "tunnel", "run"}, "tunnel run"},
 		{[]string{"c3po", "gmail"}, "help"},
 		{[]string{"c3po", "gmail", "1", "send", "to", "a@b.c"}, "gmail send"},
+		{[]string{"c3po", "gmail", "1", "draft", "to", "a@b.c"}, "gmail draft"},
 		{[]string{"c3po", "gmail", "spam", "clean"}, "gmail spam clean"},
 		{[]string{"c3po", "gmail", "tidy", "audit"}, "gmail tidy audit"},
 		{[]string{"c3po", "gmail", "tidy"}, "gmail tidy"},

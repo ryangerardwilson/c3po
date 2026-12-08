@@ -11,6 +11,8 @@ const listShape = "Use: c3po gmail <preset> list [unread|read|sent|starred|exter
 
 const sendShape = "Use: c3po gmail <preset> send to <email|alias> subject <subject> body <body>|body from <draft_path> [cc <emails>] [bcc <emails>] [attach <path> ...]"
 
+const draftShape = "Use: c3po gmail <preset> draft to <email|alias> subject <subject> body <body>|body from <path> [cc <emails>] [bcc <emails>] [attach <path> ...]"
+
 const replyShape = "Use: c3po gmail <preset> reply to <message_id|thread <thread_id>> [all] [in editor|body <body>|body from <draft_path>] [cc <emails>] [bcc <emails>] [attach <path> ...]"
 
 type listQuery struct {
@@ -132,22 +134,33 @@ func applyListTerm(q *listQuery, key, value string) error {
 }
 
 func parseSend(params []string) (compose, error) {
+	return parseMessage(params, sendShape, true)
+}
+
+func parseDraft(params []string) (compose, error) {
+	return parseMessage(params, draftShape, false)
+}
+
+func parseMessage(params []string, shape string, editor bool) (compose, error) {
 	if len(params) == 2 && params[0] == "in" && params[1] == "editor" {
+		if !editor {
+			return compose{}, errs.Usage("%s", shape)
+		}
 		return compose{Editor: true}, nil
 	}
 	c := cursor{args: params}
 	var out compose
 	var err error
-	if out.To, err = c.word("to", sendShape); err != nil {
+	if out.To, err = c.word("to", shape); err != nil {
 		return out, err
 	}
-	if out.Subject, err = c.word("subject", sendShape); err != nil {
+	if out.Subject, err = c.word("subject", shape); err != nil {
 		return out, err
 	}
-	if err = c.body(&out, sendShape); err != nil {
+	if err = c.body(&out, shape); err != nil {
 		return out, err
 	}
-	return out, c.tail(&out, sendShape)
+	return out, c.tail(&out, shape)
 }
 
 func parseReply(params []string) (compose, error) {

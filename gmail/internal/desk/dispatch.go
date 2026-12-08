@@ -73,6 +73,8 @@ func (e Env) preset(id, command string, params []string) (int, error) {
 		return e.preview(acct, params)
 	case "send":
 		return e.send(acct, params)
+	case "draft":
+		return e.draft(acct, params)
 	case "list":
 		return e.list(app, acct, params)
 	case "reply":
@@ -93,7 +95,7 @@ func (e Env) preset(id, command string, params []string) (int, error) {
 		}
 		return e.spamInspect(app, acct)
 	default:
-		return 0, errs.Usage("Unknown command. Use: send, list, open, reply, mark, delete, spam, or contacts.")
+		return 0, errs.Usage("Unknown command. Use: send, draft, list, open, reply, mark, delete, spam, or contacts.")
 	}
 }
 

@@ -58,6 +58,58 @@ func (e Env) send(acct config.Account, params []string) (int, error) {
 	return 0, nil
 }
 
+func (e Env) draft(acct config.Account, params []string) (int, error) {
+	req, err := parseDraft(params)
+	if err != nil {
+		return 0, err
+	}
+	sig, err := readSignature(acct.SignatureFile)
+	if err != nil {
+		return 0, err
+	}
+	if req.Draft != "" {
+		body, err := readDraft(e.paths().Expand(req.Draft))
+		if err != nil {
+			return 0, err
+		}
+		req.Body = body
+	}
+	req.To = resolveContact(req.To, acct.Contacts)
+	cc := resolveAll(csv(req.CC), acct.Contacts)
+	bcc := resolveAll(csv(req.BCC), acct.Contacts)
+	raw, err := buildMIME(envelope{
+		From: acct.Email, To: req.To, Subject: req.Subject,
+		Body: appendSignature(req.Body, sig),
+		CC:   cc, BCC: bcc, Files: expandPaths(e, req.Attach),
+	})
+	if err != nil {
+		return 0, err
+	}
+	svc, err := e.service(acct)
+	if err != nil {
+		return 0, err
+	}
+	id, message, thread, err := svc.CreateDraft(raw)
+	if err != nil {
+		return 0, err
+	}
+	fmt.Fprintf(e.Stdout, "draft id=%s message_id=%s thread_id=%s\n", id, message, thread)
+	return 0, nil
+}
+
+func (e Env) previewDraft(acct config.Account, params []string) (int, error) {
+	req, err := parseDraft(params)
+	if err != nil {
+		return 0, err
+	}
+	req.To = resolveContact(req.To, acct.Contacts)
+	cc := resolveAll(csv(req.CC), acct.Contacts)
+	bcc := resolveAll(csv(req.BCC), acct.Contacts)
+	fmt.Fprintf(e.Stdout, "preview_draft from=%s to=%s subject=%s cc=%s bcc=%s attachments=%s body_chars=%d signature=automatic side_effects=none\n",
+		acct.Email, req.To, pythonRepr(req.Subject), orDash(strings.Join(cc, ",")), orDash(strings.Join(bcc, ",")), pathNames(req.Attach), len(req.Body))
+	return 0, nil
+}
+
 func (e Env) reply(acct config.Account, params []string) (int, error) {
 	req, err := parseReply(params)
 	if err != nil {
@@ -159,15 +211,17 @@ func (e Env) replyRecovery(req compose) {
 
 func (e Env) preview(acct config.Account, params []string) (int, error) {
 	if len(params) == 0 {
-		return 0, errs.Usage("Use: c3po gmail <preset> preview send ... | preview reply ...")
+		return 0, errs.Usage("Use: c3po gmail <preset> preview send ... | preview draft ... | preview reply ...")
 	}
 	switch params[0] {
 	case "send":
 		return e.previewSend(acct, params[1:])
+	case "draft":
+		return e.previewDraft(acct, params[1:])
 	case "reply":
 		return e.previewReply(acct, params[1:])
 	default:
-		return 0, errs.Usage("Use: c3po gmail <preset> preview send ... | preview reply ...")
+		return 0, errs.Usage("Use: c3po gmail <preset> preview send ... | preview draft ... | preview reply ...")
 	}
 }
 

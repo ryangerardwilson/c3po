@@ -103,6 +103,29 @@ func TestSendMarkAndTimer(t *testing.T) {
 	}
 }
 
+func TestDraftDoesNotSend(t *testing.T) {
+	box := &fakeBox{draftID: "d1", draftMsg: "mid", draftThread: "tid"}
+	out, err, code := run(t, box, []string{"1", "draft", "to", "boss", "subject", "Notes", "body", "Hello"})
+	if code != 0 || out != "draft id=d1 message_id=mid thread_id=tid\n" || err != "" {
+		t.Fatalf("draft %d %q %q", code, out, err)
+	}
+	raw := string(box.raw)
+	if box.drafts != 1 || box.sends != 0 || !strings.Contains(raw, "boss@example.com") || !strings.Contains(raw, "Hello") || !strings.Contains(raw, "Ryan") {
+		t.Fatalf("calls drafts=%d sends=%d raw=%s", box.drafts, box.sends, raw)
+	}
+	out, _, code = run(t, box, []string{"1", "preview", "draft", "to", "boss", "subject", "Notes", "body", "Hello"})
+	if code != 0 || !strings.Contains(out, "preview_draft") || !strings.Contains(out, "side_effects=none") || box.drafts != 1 {
+		t.Fatalf("preview %d %s drafts=%d", code, out, box.drafts)
+	}
+	_, err, code = run(t, box, []string{"1", "draft", "in", "editor"})
+	if code != 2 || !strings.Contains(err, draftShape) || box.drafts != 1 {
+		t.Fatalf("editor %d %q drafts=%d", code, err, box.drafts)
+	}
+	if !strings.Contains(Help, "c3po gmail 1 draft to person@example.com") {
+		t.Fatal("help omits draft")
+	}
+}
+
 func TestTimerUnitUsesC3PO(t *testing.T) {
 	home := t.TempDir()
 	var calls []string
@@ -138,17 +161,22 @@ func TestTimerUnitUsesC3PO(t *testing.T) {
 }
 
 type fakeBox struct {
-	ids        map[string][]string
-	lists      map[string][]mailbox.Message
-	queries    []string
-	limits     []int
-	trashed    []string
-	ones       []string
-	reads      []string
-	raw        []byte
-	sentID     string
-	sentThread string
-	modify     string
+	ids         map[string][]string
+	lists       map[string][]mailbox.Message
+	queries     []string
+	limits      []int
+	trashed     []string
+	ones        []string
+	reads       []string
+	raw         []byte
+	sentID      string
+	sentThread  string
+	sends       int
+	draftID     string
+	draftMsg    string
+	draftThread string
+	drafts      int
+	modify      string
 }
 
 func (f *fakeBox) List(query string, limit int) ([]mailbox.Message, error) {
@@ -171,8 +199,14 @@ func (f *fakeBox) Thread(id string) ([]mailbox.Message, error) {
 	return []mailbox.Message{{ID: id, ThreadID: id}}, nil
 }
 func (f *fakeBox) Send(raw []byte, _ string) (string, string, error) {
+	f.sends++
 	f.raw = append([]byte(nil), raw...)
 	return f.sentID, f.sentThread, nil
+}
+func (f *fakeBox) CreateDraft(raw []byte) (string, string, string, error) {
+	f.drafts++
+	f.raw = append([]byte(nil), raw...)
+	return f.draftID, f.draftMsg, f.draftThread, nil
 }
 func (f *fakeBox) TrashIDs(ids []string) (int, error) {
 	f.trashed = append(f.trashed, ids...)

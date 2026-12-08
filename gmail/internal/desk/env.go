@@ -25,6 +25,7 @@ type Service interface {
 	Meta(id string) (mailbox.Message, error)
 	Thread(id string) ([]mailbox.Message, error)
 	Send(raw []byte, threadID string) (string, string, error)
+	CreateDraft(raw []byte) (string, string, string, error)
 	TrashIDs(ids []string) (int, error)
 	TrashOne(id string) error
 	Modify(id string, add, remove []string) (string, string, error)

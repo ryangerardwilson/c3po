@@ -223,6 +223,25 @@ func (c *Client) Send(raw []byte, threadID string) (string, string, error) {
 	return out.ID, out.Thread, nil
 }
 
+// CreateDraft stores a raw RFC822 message as a Gmail draft and does not send it.
+func (c *Client) CreateDraft(raw []byte) (string, string, string, error) {
+	payload := map[string]any{"message": map[string]string{"raw": rawURL(raw)}}
+	var out struct {
+		ID      string `json:"id"`
+		Message struct {
+			ID     string `json:"id"`
+			Thread string `json:"threadId"`
+		} `json:"message"`
+	}
+	if err := c.post("/drafts", payload, &out); err != nil {
+		return "", "", "", errs.API("Gmail draft failed: %s", err.Error())
+	}
+	if out.ID == "" {
+		return "", "", "", errs.API("Gmail draft failed: empty id")
+	}
+	return out.ID, out.Message.ID, out.Message.Thread, nil
+}
+
 // TrashIDs adds TRASH in chunks of 1000.
 func (c *Client) TrashIDs(ids []string) (int, error) {
 	return c.BatchModify(ids, []string{"TRASH"}, nil)

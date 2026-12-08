@@ -32,6 +32,11 @@ features:
   c3po gmail 1 send to boss subject "Notes" body "Draft is attached" attach ~/notes.txt
   c3po gmail 1 preview send to boss subject "Notes" body "Draft is attached" attach ~/notes.txt
 
+  save a Gmail draft and do not send it
+  # <preset> draft to <email|alias> subject <subject> body <body> [cc <emails>] [bcc <emails>] [attach <path> ...]
+  c3po gmail 1 draft to person@example.com subject "Hello" body "Body"
+  c3po gmail 1 preview draft to boss subject "Notes" body "Body"
+
   list and search messages using explicit filters
   # <preset> list [unread|read|sent|starred|external] [from <sender>] [containing <text>] [since <window>] [limit <count>] [with attachments] [open] [output json]
   c3po gmail 1 list unread from geeta since 2w limit 10
@@ -75,5 +80,5 @@ features:
 
 agent-safe workflow:
   list accounts first, inspect before open when read-state matters, preview
-  before send or reply, and use output json when another agent will parse rows
+  before send, reply, or draft, and use output json when another agent will parse rows
 `
