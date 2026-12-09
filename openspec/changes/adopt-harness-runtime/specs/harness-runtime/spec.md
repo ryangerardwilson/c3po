@@ -234,7 +234,7 @@ A child Session SHALL be created by the broker, not by a process inside the sand
 
 ### Requirement: A Session on another repo is opened by the broker
 
-A Session SHALL change another repo only by asking the broker with `c3po harness task --repo <path> [--base <rev>] [--read-only] <agent> [-- args...]`. The broker SHALL check the spawn limits first, and the task SHALL count as one child of the requester for fan-out and as one child Session of the requester's Task for budget. The repo, after its git root and symlinks are resolved, and the agent SHALL be listed under `[[task]]` in the harness config, which no sandbox can write. The broker SHALL open a top-level Session on that repo with its own Task whose `requested_by` is the requester, its own worktree cut from `--base` or that repo's HEAD, its own scratch and build directories, and its own broker socket, at one depth below the requester and with no `parent_id`. The new Session MUST NOT inherit a writable path or a Lease from the requester, and the request MUST NOT take `--writable` or `--lease`. The requester's writable set SHALL NOT change. A writable task SHALL hold the repo's writer Lease, kind `job`, from before its agent starts until its Session closes. A `--read-only` task SHALL take no Lease, and the broker MUST refuse its patch, create, append, delete, move, apply, and merge. The request SHALL be a spawn Step on the requester with the new Session's id. The requester SHALL get the agent's output, the new Session's id, worktree, and branch, and its reconcile and checks.
+A Session SHALL change another repo only by asking the broker with `c3po harness task --repo <path> [--base <rev>] [--read-only] <agent> [-- args...]`. The broker SHALL check the spawn limits first. Fan-out SHALL be the number of the requester's live children and live tasks: child Sessions whose `ended_at` is unset and Tasks it requested whose `ended_at` is unset. Budget SHALL remain the lifetime cap: every child Session of the requester's Task and every Task a Session of it requested, ended or not. A task SHALL count as one child of the requester for fan-out while it is open and as one child Session of the requester's Task for budget. The repo, after its git root and symlinks are resolved, and the agent SHALL be listed under `[[task]]` in the harness config, which no sandbox can write. The broker SHALL open a top-level Session on that repo with its own Task whose `requested_by` is the requester, its own worktree cut from `--base` or that repo's HEAD, its own scratch and build directories, and its own broker socket, at one depth below the requester and with no `parent_id`. The new Session MUST NOT inherit a writable path or a Lease from the requester, and the request MUST NOT take `--writable` or `--lease`. The requester's writable set SHALL NOT change. A writable task SHALL hold the repo's writer Lease, kind `job`, from before its agent starts until its Session closes. A `--read-only` task SHALL take no Lease, and the broker MUST refuse its patch, create, append, delete, move, apply, and merge. The request SHALL be a spawn Step on the requester with the new Session's id. The requester SHALL get the agent's output, the new Session's id, worktree, and branch, and its reconcile and checks.
 
 #### Scenario: A task opens a Session on the listed repo
 
@@ -255,6 +255,13 @@ A Session SHALL change another repo only by asking the broker with `c3po harness
 - **GIVEN** a Session whose children and tasks reach the fan-out limit, whose Task reaches the budget, or whose depth is at the limit
 - **WHEN** it asks for a task
 - **THEN** the broker MUST refuse it with the guard `spawn_limit`
+
+#### Scenario: An ended task frees its fan-out
+
+- **GIVEN** a Session whose fan-out limit is 1 and whose one requested task has ended
+- **WHEN** it asks for another task
+- **THEN** fan-out SHALL NOT refuse it
+- **AND** while that task is open, a further task SHALL be refused for fan-out, and the ended task SHALL still count toward the budget
 
 #### Scenario: An unlisted repo or agent is refused
 
@@ -299,6 +306,58 @@ A Session SHALL commit its own worktree only by asking the broker with `c3po har
 - **THEN** the broker SHALL commit the change on the task Session's branch with the subject `ship`
 - **AND** the requester's repo and the other repo's checked-out branch SHALL NOT change
 - **AND** `c3po harness merge` of the task Session from the requester MUST still be refused
+
+### Requirement: A Session publishes a branch through the broker
+
+A Session SHALL fetch, rebase, and push a branch only by asking the broker with `c3po harness fetch [--session <id>] <remote> <branch>`, `c3po harness rebase [--session <id>] <upstream>`, or `c3po harness push [--session <id>] <remote> <branch>`. Inside a Session `--session` MAY be omitted, and the target SHALL be the caller. With `--session` the target SHALL be the caller or a Session whose Task the caller requested with `c3po harness task`, ended or open; the broker MUST refuse any other id. Outside a Session `--session` SHALL be required and its absence SHALL be a usage error; there the c3po process SHALL run the same checks and the same git itself. The broker MUST refuse a read-only caller and a task Session that never held a `job` Lease. No agent SHALL be spawned and fan-out SHALL NOT change.
+
+The worktree and branch SHALL come from the target's `harness_session` row. git SHALL run only in that worktree, and only while its HEAD is `refs/heads/<branch>` of that row; the command MUST NOT check out, merge into the parent repo, or take extra arguments. A remote SHALL be one name from `git remote` of that worktree and MUST NOT be a URL; a remote, branch, or upstream SHALL be one token of letters, digits, `.`, `_`, `-`, and for a branch or upstream `/`, with no leading `-`, `..`, `:`, `+`, `*`, or space. Every git the broker runs SHALL have `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_PREFIX`, `GIT_OBJECT_DIRECTORY`, `GIT_COMMON_DIR`, `GIT_NAMESPACE`, and `GIT_ALTERNATE_OBJECT_DIRECTORIES` cleared and `GIT_TERMINAL_PROMPT=0`, and SHALL otherwise keep the broker's environment, its credential helper and `SSH_AUTH_SOCK` included.
+
+fetch SHALL update only `refs/remotes/<remote>/<branch>`, without tags. rebase SHALL refuse, and leave alone, a rebase already in progress; it SHALL run with hooks off and the unsigned identity commit uses, SHALL print `already on <upstream>` and not rebase when the branch already contains the upstream, and SHALL otherwise print `rebased <old>..<new> onto <upstream>`. push SHALL send HEAD to `refs/heads/<branch>` without a force and without the pre-push hook; a non-fast-forward MUST be refused. When the remote branch already is HEAD it SHALL print `already on <remote>/<branch>` and not push, and otherwise `pushed <sha> to <remote> <branch>`. Each success or refusal SHALL be a Step with action `fetch`, `rebase`, or `push` on the target, and, when the caller is another Session, on the caller with the target's id in its detail. A refusal SHALL name the guard `publish` for a target it may not use, `usage` for a bad argument, and `git` for a git failure. `c3po harness commit` is unchanged.
+
+#### Scenario: A Session pushes its own branch as a fast-forward
+
+- **GIVEN** a Session whose branch has a commit the remote branch does not
+- **WHEN** it runs `c3po harness push origin feature`
+- **THEN** the remote `feature` SHALL be the Session's HEAD and the output SHALL be `pushed <sha> to origin feature`
+- **AND** the push SHALL be a Step with action `push` on the Session
+
+#### Scenario: A non-fast-forward push is refused
+
+- **GIVEN** a remote branch with a commit the Session's HEAD does not contain
+- **WHEN** the Session pushes to it
+- **THEN** the broker MUST refuse the push with the guard `git` and nothing SHALL be forced
+
+#### Scenario: Another Session's task is refused
+
+- **GIVEN** a task Session another Session requested
+- **WHEN** a Session that is not its requester runs `c3po harness push --session <that id> origin x`
+- **THEN** the broker MUST refuse it with the guard `publish`
+
+#### Scenario: An ended task the caller requested is allowed
+
+- **GIVEN** a writable task Session the caller requested, committed and ended
+- **WHEN** the caller runs `c3po harness push --session <task id> origin task`
+- **THEN** the broker SHALL push the task Session's branch
+- **AND** the push SHALL be a Step on the task Session and on the caller, whose detail names the task Session
+
+#### Scenario: Outside a Session without --session fails
+
+- **WHEN** `c3po harness push origin main` runs outside a Session
+- **THEN** it MUST exit 2 and say `--session <id>` is required
+
+#### Scenario: A rebase does not run while one is in progress
+
+- **GIVEN** a target worktree with `rebase-merge` or `rebase-apply` present
+- **WHEN** `c3po harness rebase up` runs for it
+- **THEN** the broker MUST refuse it with the guard `git`
+- **AND** the rebase in progress SHALL NOT be aborted
+
+#### Scenario: A fetch updates only the remote-tracking ref
+
+- **GIVEN** a remote with branches `one` and `two`
+- **WHEN** a Session runs `c3po harness fetch origin one`
+- **THEN** `refs/remotes/origin/one` SHALL exist, `refs/remotes/origin/two` and every tag SHALL NOT, and HEAD SHALL NOT change
 
 ### Requirement: The broker grants and refuses Leases
 

@@ -61,20 +61,36 @@ func TestSpawnWithoutLimitsIsRefused(t *testing.T) {
 }
 
 // Past the fan-out or depth limit a spawn is refused as a refused Step.
+// Fan-out counts the children still open, so once the first child ends
+// another is allowed.
 func TestSpawnPastTheLimitIsRefused(t *testing.T) {
 	needLandlock(t)
 	w := newWorld(t)
 	w.broker.Config.Spawn = Limits{Depth: 1, FanOut: 1, Budget: 5}
 	parent := w.session()
+	gate := filepath.Join(t.TempDir(), "gate")
+	done := make(chan int, 1)
+	var firstOut, firstErr bytes.Buffer
+	go func() {
+		done <- w.broker.spawn(parent, spawnReq("claude", "--", "-c", gated("true", gate)), &firstOut, &firstErr)
+	}()
+	waitFor(t, "the first child", func() bool {
+		n, _ := countWhere("harness_session", "parent_id = "+q(parent.ID)+" AND ended_at IS NULL")
+		return n == 1
+	})
 	var out, errb bytes.Buffer
-	if code := w.broker.spawn(parent, spawnReq("claude", "--", "-c", "true"), &out, &errb); code != 0 {
-		t.Fatalf("first child %d %s", code, errb.String())
-	}
-	errb.Reset()
 	if code := w.broker.spawn(parent, spawnReq("claude", "--", "-c", "true"), &out, &errb); code != 1 || !strings.Contains(errb.String(), "fan-out") {
 		t.Fatalf("second child %d %s", code, errb.String())
 	}
 	assertRefused(t, parent, "spawn", "spawn_limit")
+	writeFile(t, gate, "")
+	if code := <-done; code != 0 {
+		t.Fatalf("first child %d %s", code, firstErr.String())
+	}
+	errb.Reset()
+	if code := w.broker.spawn(parent, spawnReq("claude", "--", "-c", "true"), &out, &errb); code != 0 {
+		t.Fatalf("a child after the first ended %d %s", code, errb.String())
+	}
 	deep := *parent
 	deep.Depth = 1
 	errb.Reset()

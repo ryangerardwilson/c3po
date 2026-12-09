@@ -150,6 +150,17 @@ be a create; as the new side, a delete whose removed lines must equal the
 file. An edit given as a diff MAY omit `expect_hash`; its context and removed
 lines SHALL then be the guard.
 
+A create SHALL write mode 0644. When the preamble before a diff create's
+`---`/`+++` headers says `new file mode 100755`, the file SHALL be written
+mode 0755; `new file mode 100644` SHALL write 0644; any other new file mode
+SHALL refuse the whole apply and write nothing. An edit SHALL keep the
+file's mode. A create whose parent directories are missing SHALL make them,
+mode 0755, inside the workspace root, and only as part of an apply that
+succeeds: every change SHALL be validated first, and a refused or failed
+apply SHALL leave no new directory. A path that escapes the root, or a
+missing parent under a directory that resolves outside it, SHALL still be
+refused.
+
 Go, Python, TypeScript, and declared-Markdown files SHALL be formatted unless
 `--no-format` is given. Each output line SHALL report `formatter <name>` or
 `formatter none`.
@@ -169,6 +180,18 @@ Go, Python, TypeScript, and declared-Markdown files SHALL be formatted unless
 - **AND** `a.go` has hash H and `b.go` is absent
 - **WHEN** apply runs
 - **THEN** `b.go` SHALL exist with the same content and `a.go` SHALL not
+
+#### Scenario: A create makes its missing parents only on success
+- **GIVEN** a manifest that creates `a/b/c.txt` where `a` does not exist
+- **WHEN** apply runs and every change in it is valid
+- **THEN** `a` and `a/b` SHALL exist with mode 0755 and `a/b/c.txt` SHALL exist
+- **AND** when another change in the same apply is refused or fails to write, `a` SHALL NOT exist afterwards
+
+#### Scenario: A diff create takes its new file mode
+- **GIVEN** a `git diff` that creates `run.sh` with `new file mode 100755`
+- **WHEN** apply runs
+- **THEN** `run.sh` SHALL have mode 0755
+- **AND** the same diff with `new file mode 120000` SHALL exit 1 and write nothing
 
 ### Requirement: Cyclomatic gate and cc lines on plain Go patch
 A plain patch SHALL, after the hash matches and the replacements are applied in memory and before the file is written, score every function in the old and the new bytes when the file name ends in `.go`, `.ts`, `.tsx`, or `.py`. `patch --symbol`, `create`, `apply`, and `append` SHALL be gated by the same refusal rule. A `move` or `delete` SHALL NOT be scored. JavaScript, Rust, and any other extension SHALL NOT be scored.

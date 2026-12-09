@@ -344,6 +344,11 @@ func ReadStdin(r io.Reader) ([]byte, error) {
 // writeAtomic replaces path with content, keeping the existing mode (0644 for
 // a new path), and returns the SHA-256 of the bytes it wrote.
 func writeAtomic(path string, content []byte) (string, error) {
+	return writeAtomicMode(path, content, fileMode(path))
+}
+
+// writeAtomicMode is writeAtomic with the mode given.
+func writeAtomicMode(path string, content []byte, mode os.FileMode) (string, error) {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".rgw-ast-write-*")
 	if err != nil {
 		return "", err
@@ -354,7 +359,7 @@ func writeAtomic(path string, content []byte) (string, error) {
 		tmp.Close()
 		return "", err
 	}
-	if err := tmp.Chmod(fileMode(path)); err != nil {
+	if err := tmp.Chmod(mode); err != nil {
 		tmp.Close()
 		return "", err
 	}

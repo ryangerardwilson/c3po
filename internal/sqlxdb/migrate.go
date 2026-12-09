@@ -205,8 +205,34 @@ func migrations() []migration {
 		// the deferred foreign key check. Rollback: the previous binary
 		// ignores the column.
 		{14, "harness-task-requested-by", harnessTaskRequestedBy},
+		// A Step may be a fetch or a rebase, for c3po harness fetch and
+		// rebase. The check constraint cannot be altered, so harness_step is
+		// rebuilt as version 14 rebuilds harness_task: every row is copied
+		// with its id, Checks and Errors keep pointing at their Step through
+		// the deferred foreign key check, and the outcome trigger the drop
+		// took is made again. Rollback: the previous binary never writes
+		// the new actions.
+		{15, "harness-step-publish", harnessStepPublish},
 	}
 }
+
+const harnessStepPublish = "" +
+	"CREATE TEMP TABLE harness_step_keep AS SELECT id, session_id, action, attempted_at, outcome, detail FROM harness_step;\n" +
+	"PRAGMA defer_foreign_keys = ON;\n" +
+	"DROP TABLE harness_step;\n" +
+	"CREATE TABLE harness_step (\n" +
+	"  id INTEGER PRIMARY KEY,\n" +
+	"  session_id TEXT NOT NULL REFERENCES harness_session(id),\n" +
+	"  action TEXT NOT NULL CHECK (action IN ('edit', 'run', 'commit', 'push', 'spawn', 'merge', 'message', 'delete', 'fetch', 'rebase')),\n" +
+	"  attempted_at INTEGER NOT NULL,\n" +
+	"  outcome TEXT NOT NULL CHECK (outcome IN ('refused', 'executed')),\n" +
+	"  detail TEXT NOT NULL DEFAULT ''\n" +
+	") STRICT;\n" +
+	"INSERT INTO harness_step(id, session_id, action, attempted_at, outcome, detail) " +
+	"SELECT id, session_id, action, attempted_at, outcome, detail FROM temp.harness_step_keep;\n" +
+	"DROP TABLE temp.harness_step_keep;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_step_outcome BEFORE UPDATE OF outcome, session_id ON harness_step " +
+	"BEGIN SELECT RAISE(ABORT, 'a step''s outcome does not change'); END"
 
 const harnessTaskRequestedBy = "" +
 	"CREATE TEMP TABLE harness_task_keep AS SELECT id, repo, requested_at, ended_at, status, requested_by " +

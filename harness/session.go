@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -214,6 +215,26 @@ func fileHash(path string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// gitScoped are the variables that point git at another repository, index,
+// or object store. gitRaw clears them, so a command a hook ran before
+// cannot retarget the next git.
+var gitScoped = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY",
+	"GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_ALTERNATE_OBJECT_DIRECTORIES"}
+
+// gitEnv is this process's environment without gitScoped and with prompts
+// off. The rest, the credential helper's variables and SSH_AUTH_SOCK
+// among them, is kept.
+func gitEnv() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if name != "GIT_TERMINAL_PROMPT" && !slices.Contains(gitScoped, name) {
+			env = append(env, kv)
+		}
+	}
+	return append(env, "GIT_TERMINAL_PROMPT=0")
+}
+
 // git runs git in dir with prompts off and returns trimmed stdout.
 func git(dir string, args ...string) (string, error) {
 	out, err := gitRaw(dir, args...)
@@ -222,7 +243,7 @@ func git(dir string, args ...string) (string, error) {
 
 func gitRaw(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = gitEnv()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {

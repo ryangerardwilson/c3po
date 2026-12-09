@@ -34,6 +34,7 @@
 - [x] 5.3 Merge of a child branch is a Step verified on the merged result; the broker gives the parent the child's reconcile and check result
 - [x] 5.4 `c3po harness task --repo <path> [--base <rev>] [--read-only] <agent>` asks the broker for a top-level Session on a repo listed under `[[task]]`, with its own Task (`requested_by`), worktree, and socket; it counts toward the spawn limits, a writable task holds the repo's `job` writer Lease until it closes, a read-only one gets no broker write or merge, and it takes no `--writable` or `--lease`; Sessions get `claude`, `codex`, and `grok` shims first on PATH and cannot read other agents' state
 - [x] 5.5 `c3po harness commit [-m <message>]` asks the broker to stage and commit the Session's own worktree, unsigned, on its branch `c3po/<id>`, recorded as a commit Step; a clean worktree is nothing to commit; it takes no path, repo, or branch and does not merge, rebase, fetch, or push, so a task Session's branch stays for the operator to merge
+- [x] 5.6 `c3po harness fetch`, `rebase`, and `push [--session <id>]` publish the caller's branch or a writable task it requested, ended or open, through the broker (outside a Session `--session` is required and c3po runs the same git); git runs only in the target's worktree on its own branch with the `GIT_DIR` family cleared; push is a fast-forward without the pre-push hook and is refused otherwise; each is a Step with action `fetch`, `rebase`, or `push` (migration 15); fan-out counts only live children and tasks
 
 ## 6. Leases
 

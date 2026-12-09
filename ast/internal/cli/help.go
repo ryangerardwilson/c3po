@@ -24,7 +24,7 @@ Commands:
   gap [--json] [--check]
   hash <file>...
   read <file> --lines <a>-<b> [--number] [--strict-lines]
-  create <file> --expect-absent (--from-file <f>|--stdin) [--parents]
+  create <file> --expect-absent (--from-file <f>|--stdin) [--parents] [--mode 0644|0755]
   append <file> --expect-hash <sha> (--from-file <f>|--stdin)
   patch <file> --expect-hash <sha> [--symbol Name | --all] (--old|--old-file) (--new|--new-file|--stdin) | --ops-file <json>
   apply --from-file <manifest.json|diff> [--dry-run] [--no-format]
@@ -216,6 +216,9 @@ op defaults to edit. create uses expect_hash "absent" or an empty hash. delete t
 A diff is either a plain unified diff (git diff, diff -u: paths from the ---/+++ headers,
 /dev/null for create or delete) or a bundle whose files start with "# path:", "# expect-hash:", "# op:".
 A diff edit without a hash is guarded by its context lines.
+A create writes mode 0644, or 0755 when its diff says "new file mode 100755"; any other new file mode refuses the apply.
+A create whose parent directories are missing makes them, mode 0755, inside the workspace root, only when the whole apply succeeds.
+An edit keeps the file's mode.
 
 Example: c3po ast apply --from-file changes.json --dry-run
 `,
@@ -303,9 +306,10 @@ Exit 1 on a denied or missing read. Exit 2 on bad flags.
 
 Example: c3po ast read internal/cli/help.go --lines 1-40
 `,
-	"create": `c3po ast create <file> --expect-absent (--from-file <f>|--stdin) [--parents]
+	"create": `c3po ast create <file> --expect-absent (--from-file <f>|--stdin) [--parents] [--mode 0644|0755]
 
 Create one file that must not already exist. --parents creates ancestor directories.
+--mode sets the new file's mode: 0644 (the default) or 0755. Any other value is a usage error.
 A Go, TypeScript, or Python file with a function at or above max_cc is refused: nothing is written, one "refused  <path>:<Name>  cc new -> <score> crosses <max_cc>" line each, exit 1. A Go file that does not parse is refused: "refused  <path>  unparsed".
 Exit 1 when the path exists or the parent is missing. Exit 2 on bad flags.
 For several files, use apply.

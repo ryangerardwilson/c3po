@@ -92,7 +92,8 @@ func TestATaskWithoutLimitsIsRefused(t *testing.T) {
 	}
 }
 
-// A task counts toward fan-out and budget alongside spawns, and a task
+// A task counts toward budget alongside spawns whether or not it has
+// ended, it counts toward fan-out only while it is open, and a task
 // Session at the depth limit cannot ask for another.
 func TestATaskPastTheLimitIsRefused(t *testing.T) {
 	needLandlock(t)
@@ -114,10 +115,9 @@ func TestATaskPastTheLimitIsRefused(t *testing.T) {
 	}
 	assertRefused(t, &Session{ID: taskSessions(t, requester)[0].ID}, "spawn", "spawn_limit")
 	errb.Reset()
-	if code := w.broker.task(requester, taskReq("--repo", other, "--read-only", "claude", "--", "-c", "true"), &out, &errb); code != 1 || !strings.Contains(errb.String(), "fan-out") {
-		t.Fatalf("third %d %s", code, errb.String())
+	if code := w.broker.task(requester, taskReq("--repo", other, "--read-only", "claude", "--", "-c", "true"), &out, &errb); code != 0 {
+		t.Fatalf("a third task after two ended %d %s", code, errb.String())
 	}
-	assertRefused(t, requester, "spawn", "spawn_limit")
 	w.broker.Config.Spawn = Limits{Depth: 1, FanOut: 5, Budget: 2}
 	errb.Reset()
 	if code := w.broker.task(requester, taskReq("--repo", other, "--read-only", "claude", "--", "-c", "true"), &out, &errb); code != 1 || !strings.Contains(errb.String(), "budget") {
@@ -127,7 +127,7 @@ func TestATaskPastTheLimitIsRefused(t *testing.T) {
 	if code := w.broker.spawn(requester, spawnReq("claude", "--", "-c", "true"), &out, &errb); code != 1 || !strings.Contains(errb.String(), "budget") {
 		t.Fatalf("spawn past the budget %d %s", code, errb.String())
 	}
-	if rows := taskSessions(t, requester); len(rows) != 1 {
+	if rows := taskSessions(t, requester); len(rows) != 2 {
 		t.Fatalf("task sessions %+v", rows)
 	}
 }

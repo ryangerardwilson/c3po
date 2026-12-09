@@ -182,7 +182,7 @@ func TestHarnessTaskRequestedByKeepsRows(t *testing.T) {
 	if err := sqliteExec(path, "UPDATE harness_task SET requested_by = 's1' WHERE id = 't2'"); err != nil {
 		t.Fatal(err)
 	}
-	m := migrations()[len(migrations())-1]
+	m := migrations()[13]
 	if err := sqliteExec(path, ".bail on\nBEGIN IMMEDIATE;\n"+m.sql+";\nCOMMIT;\n"); err != nil {
 		t.Fatalf("version %d again: %v", m.version, err)
 	}
@@ -201,5 +201,61 @@ func TestHarnessTaskRequestedByKeepsRows(t *testing.T) {
 	if err := sqliteExec(path, "INSERT INTO harness_session(id, task_id, agent, repo, worktree, branch, base, scratch_dir, build_dir, started_at) "+
 		"VALUES ('s3', 'none', 'claude', '/r', '/w3', 'b', 'h', '/s', '/b', 1)"); err == nil {
 		t.Fatal("a session joined a task that does not exist")
+	}
+}
+
+// Version 15 lets a Step be a fetch or a rebase. A database at version 14
+// keeps every Step with its id, its Checks still point at it, a refused
+// Step still cannot change its outcome, and run again the sql keeps the
+// rows.
+func TestHarnessStepPublishKeepsRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c3po.sqlite")
+	if err := sqliteExec(path, migrationTable); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations() {
+		if m.version > 14 {
+			break
+		}
+		if err := sqliteExec(path, migrationScript(m)); err != nil {
+			t.Fatalf("version %d: %v", m.version, err)
+		}
+	}
+	rows := "INSERT INTO harness_task(id, repo, requested_at, status) VALUES ('t1', '/r', 1, 'running');\n" +
+		"INSERT INTO harness_session(id, task_id, agent, repo, worktree, branch, base, scratch_dir, build_dir, started_at) " +
+		"VALUES ('s1', 't1', 'claude', '/r', '/w1', 'b', 'h', '/s', '/b', 1);\n" +
+		"INSERT INTO harness_step(id, session_id, action, attempted_at, outcome, detail) VALUES (7, 's1', 'push', 1, 'refused', 'x');\n" +
+		"INSERT INTO harness_check(session_id, step_id, name, result) VALUES ('s1', 7, 'git', 'refused')"
+	if err := sqliteExec(path, rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqliteExec(path, "INSERT INTO harness_step(session_id, action, attempted_at, outcome) VALUES ('s1', 'fetch', 1, 'executed')"); err == nil {
+		t.Fatal("version 14 took a fetch step")
+	}
+	if err := migrate(path); err != nil {
+		t.Fatal(err)
+	}
+	m := migrations()[14]
+	for i := 0; i < 2; i++ {
+		if err := sqliteExec(path, ".bail on\nBEGIN IMMEDIATE;\n"+m.sql+";\nCOMMIT;\n"); err != nil {
+			t.Fatalf("version %d again: %v", m.version, err)
+		}
+	}
+	if err := sqliteExec(path, "INSERT INTO harness_step(session_id, action, attempted_at, outcome) VALUES ('s1', 'fetch', 2, 'executed'), ('s1', 'rebase', 3, 'executed')"); err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"id":7,"action":"push","name":"git"},{"id":8,"action":"fetch","name":null},{"id":9,"action":"rebase","name":null}]`
+	raw, err := sqliteRun(path, "SELECT s.id, s.action, c.name FROM harness_step s LEFT JOIN harness_check c ON c.step_id = s.id ORDER BY s.id", true)
+	if err != nil || compact(raw) != compact(want) {
+		t.Fatalf("steps\n got %s\nwant %s %v", compact(raw), want, err)
+	}
+	if raw, err := sqliteRun(path, "PRAGMA foreign_key_check", true); err != nil || compact(raw) != "" {
+		t.Fatalf("foreign keys %q %v", raw, err)
+	}
+	if err := sqliteExec(path, "UPDATE harness_step SET outcome = 'executed' WHERE id = 7"); err == nil {
+		t.Fatal("a refused step changed its outcome")
+	}
+	if err := sqliteExec(path, "INSERT INTO harness_step(session_id, action, attempted_at, outcome) VALUES ('s1', 'shell', 4, 'executed')"); err == nil {
+		t.Fatal("an unknown action was taken")
 	}
 }

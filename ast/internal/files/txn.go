@@ -28,6 +28,8 @@ type FileChange struct {
 	Op         string `json:"op,omitempty"`
 	Diff       string `json:"diff,omitempty"`
 	To         string `json:"to,omitempty"` // move destination
+	// Mode is a diff create's "new file mode": "", 100644, or 100755.
+	Mode string `json:"-"`
 }
 
 type ApplyResult struct {
@@ -56,9 +58,11 @@ type Written struct {
 
 type planned struct {
 	abs, rel, content, formatter, op string
-	dst, dstRel                      string // move destination
-	original                         []byte // edit only
-	hash                             string // prepare-time hash of a move or delete
+	dst, dstRel                      string      // move destination
+	original                         []byte      // edit only
+	hash                             string      // prepare-time hash of a move or delete
+	mode                             os.FileMode // create only
+	mkdirs                           []string    // create only: missing parents, outermost first
 }
 
 // ApplyAll validates every change before writing any file.
@@ -143,6 +147,9 @@ func planChange(root string, opts ApplyOpts, seen map[string]bool, i int, ch Fil
 	if op != "edit" && op != "create" && op != "delete" && op != "move" {
 		return planned{}, fmt.Errorf("change %d: unknown op %s", i, op)
 	}
+	if ch.Mode != "" && op != "create" {
+		return planned{}, fmt.Errorf("change %d: a new file mode is only for a create", i)
+	}
 	abs, err := ResolvePath(root, ch.Path)
 	if err != nil {
 		return planned{}, fmt.Errorf("change %d: %w", i, err)
@@ -206,15 +213,97 @@ func planCreate(root string, opts ApplyOpts, i int, ch FileChange, abs, rel stri
 	if ch.ExpectHash != "" && !strings.EqualFold(ch.ExpectHash, "absent") {
 		return planned{}, fmt.Errorf("change %d: create expects an absent hash", i)
 	}
-	if _, err := os.Stat(filepath.Dir(abs)); err != nil {
-		return planned{}, fmt.Errorf("change %d: parent directory missing", i)
+	mode, err := createMode(ch.Mode)
+	if err != nil {
+		return planned{}, fmt.Errorf("change %d (%s): %w", i, ch.Path, err)
+	}
+	dirs, err := missingDirs(root, abs)
+	if err != nil {
+		return planned{}, fmt.Errorf("change %d (%s): %w", i, ch.Path, err)
 	}
 	content, err := newContent("", ch)
 	if err != nil {
 		return planned{}, fmt.Errorf("change %d: %w", i, err)
 	}
 	formatted, tool := formatPlanned(root, opts, abs, content)
-	return planned{abs: abs, rel: rel, content: formatted, formatter: tool, op: "create"}, nil
+	return planned{abs: abs, rel: rel, content: formatted, formatter: tool, op: "create", mode: mode, mkdirs: dirs}, nil
+}
+
+// createMode is the file mode for a diff's "new file mode": 0644 for none
+// or 100644, 0755 for 100755. Any other mode is refused.
+func createMode(mode string) (os.FileMode, error) {
+	switch mode {
+	case "", "100644":
+		return 0o644, nil
+	case "100755":
+		return 0o755, nil
+	}
+	return 0, fmt.Errorf("new file mode %s is not 100644 or 100755", mode)
+}
+
+// missingDirs lists the parent directories of abs that do not exist yet,
+// outermost first. The deepest one that does exist must be a directory
+// inside root once symlinks are resolved.
+func missingDirs(root, abs string) ([]string, error) {
+	var dirs []string
+	dir := filepath.Dir(abs)
+	for {
+		info, err := os.Stat(dir)
+		if err == nil && !info.IsDir() {
+			return nil, fmt.Errorf("%s is not a directory", dir)
+		}
+		if err == nil {
+			break
+		}
+		if !os.IsNotExist(err) || dir == filepath.Dir(dir) {
+			return nil, err
+		}
+		dirs = append([]string{dir}, dirs...)
+		dir = filepath.Dir(dir)
+	}
+	if len(dirs) == 0 {
+		return nil, nil
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
+	if rel, err := filepath.Rel(realRoot, real); err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
+		return nil, fmt.Errorf("%s escapes workspace root", dir)
+	}
+	return dirs, nil
+}
+
+// makeDirs makes each missing directory, mode 0755, and returns the ones
+// it made. An earlier create in the same apply may have made one already.
+func makeDirs(dirs []string) ([]string, error) {
+	var made []string
+	for _, dir := range dirs {
+		err := os.Mkdir(dir, 0o755)
+		if os.IsExist(err) {
+			continue
+		}
+		if err == nil {
+			made = append(made, dir)
+			err = os.Chmod(dir, 0o755)
+		}
+		if err != nil {
+			removeDirs(made)
+			return nil, err
+		}
+	}
+	return made, nil
+}
+
+// removeDirs removes the directories makeDirs made, innermost first.
+func removeDirs(made []string) {
+	for i := len(made) - 1; i >= 0; i-- {
+		_ = os.Remove(made[i])
+	}
 }
 
 func planDelete(i int, ch FileChange, abs, rel string) (planned, error) {
@@ -346,7 +435,8 @@ var linkFile = os.Link
 func commit(plan []planned) ([]ApplyResult, error) {
 	type done struct {
 		item planned
-		keep string // sibling holding a deleted file
+		keep string   // sibling holding a deleted file
+		made []string // directories a create made
 	}
 	var wrote []done
 	rollback := func() error {
@@ -356,6 +446,7 @@ func commit(plan []planned) ([]ApplyResult, error) {
 			switch prev.item.op {
 			case "create":
 				_ = os.Remove(prev.item.abs)
+				removeDirs(prev.made)
 			case "move":
 				_ = os.Rename(prev.item.dst, prev.item.abs)
 			case "delete":
@@ -372,22 +463,28 @@ func commit(plan []planned) ([]ApplyResult, error) {
 	for _, item := range plan {
 		res := ApplyResult{Path: item.rel, To: item.dstRel, Formatter: item.formatter, Op: item.op, Hash: item.hash}
 		var keep string
+		var made []string
 		var err error
 		switch item.op {
 		case "delete":
 			keep, err = stageDelete(item.abs)
 		case "move":
 			err = os.Rename(item.abs, item.dst)
+		case "create":
+			if made, err = makeDirs(item.mkdirs); err == nil {
+				res.Hash, err = writeAtomicMode(item.abs, []byte(item.content), item.mode)
+			}
 		default:
 			res.Hash, err = writeAtomic(item.abs, []byte(item.content))
 		}
 		if err != nil {
+			removeDirs(made)
 			if rbErr := rollback(); rbErr != nil {
 				return nil, errors.Join(err, rbErr)
 			}
 			return nil, err
 		}
-		wrote = append(wrote, done{item: item, keep: keep})
+		wrote = append(wrote, done{item: item, keep: keep, made: made})
 		out = append(out, res)
 	}
 	for _, d := range wrote {
@@ -620,6 +717,8 @@ func parseDiffBundle(text string) ([]FileChange, error) {
 				ch.Op = strings.TrimSpace(strings.TrimPrefix(line, "# op:"))
 			case strings.HasPrefix(line, "# symbol:"):
 				ch.Symbol = strings.TrimSpace(strings.TrimPrefix(line, "# symbol:"))
+			case strings.HasPrefix(line, "new file mode "): // never a hunk line, which starts with " ", "+", or "-"
+				ch.Mode = strings.TrimSpace(strings.TrimPrefix(line, "new file mode "))
 			case strings.HasPrefix(line, "diff ") || strings.HasPrefix(line, "--- ") || strings.HasPrefix(line, "+++ ") || strings.HasPrefix(line, "@@") || (inDiff && line != ""):
 				inDiff = true
 				diffLines = append(diffLines, line)
@@ -636,12 +735,14 @@ func parseDiffBundle(text string) ([]FileChange, error) {
 
 // parsePlainDiff splits a git diff or diff -u into one change per file,
 // taking paths from the ---/+++ headers. /dev/null on the old side is a
-// create, on the new side a delete.
+// create, on the new side a delete. A "new file mode" line in the preamble
+// before the headers is the create's mode.
 func parsePlainDiff(text string) ([]FileChange, error) {
 	lines := strings.Split(text, "\n")
 	var out []FileChange
 	var cur *FileChange
 	var body []string
+	mode := ""
 	flush := func() {
 		if cur != nil {
 			cur.Diff = strings.Join(body, "\n")
@@ -657,7 +758,8 @@ func parsePlainDiff(text string) ([]FileChange, error) {
 			if oldPath == newPath+".orig" {
 				oldPath = newPath // gofmt -d labels the old side file.orig
 			}
-			ch := FileChange{Op: "edit", Path: newPath}
+			ch := FileChange{Op: "edit", Path: newPath, Mode: mode}
+			mode = ""
 			switch {
 			case oldPath == "/dev/null":
 				ch.Op = "create"
@@ -670,6 +772,12 @@ func parsePlainDiff(text string) ([]FileChange, error) {
 			body = []string{line, lines[i+1]}
 			i++
 			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "diff "):
+			mode = ""
+		case strings.HasPrefix(line, "new file mode "):
+			mode = strings.TrimSpace(strings.TrimPrefix(line, "new file mode "))
 		}
 		if cur == nil {
 			continue // preamble: diff --git, index, mode lines

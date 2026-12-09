@@ -877,7 +877,7 @@ func (r Runner) cmdRead(args []string) error {
 }
 
 func (r Runner) cmdCreate(args []string) error {
-	path, fromFile, stdin, parents, expectAbsent, err := parseCreateArgs(args)
+	path, fromFile, stdin, parents, expectAbsent, mode, err := parseCreateArgs(args)
 	if err != nil {
 		return err
 	}
@@ -909,7 +909,7 @@ func (r Runner) cmdCreate(args []string) error {
 	}
 	rel, _ := filepath.Rel(wsRoot, abs)
 	gate := ccCheck(ccMax(cfg.MaxCC))
-	h, err := files.CreateAbsentCheck(abs, content, parents, 0o644, func(content []byte) error {
+	h, err := files.CreateAbsentCheck(abs, content, parents, mode, func(content []byte) error {
 		return gate([]files.Written{{Rel: filepath.ToSlash(rel), New: content}})
 	})
 	if err != nil {
@@ -1844,9 +1844,13 @@ func parseLineRange(s string) (start, end int, err error) {
 	return start, end, nil
 }
 
-func parseCreateArgs(args []string) (path, fromFile string, stdin, parents, expectAbsent bool, err error) {
+// createModes are the modes c3po ast create --mode takes.
+var createModes = map[string]os.FileMode{"0644": 0o644, "0755": 0o755}
+
+func parseCreateArgs(args []string) (path, fromFile string, stdin, parents, expectAbsent bool, mode os.FileMode, err error) {
+	mode = 0o644
 	if len(args) < 1 {
-		return "", "", false, false, false, usageError{"Use: c3po ast create <file> --expect-absent ..."}
+		return "", "", false, false, false, 0, usageError{"Use: c3po ast create <file> --expect-absent ..."}
 	}
 	path = args[0]
 	for i := 1; i < len(args); i++ {
@@ -1858,19 +1862,29 @@ func parseCreateArgs(args []string) (path, fromFile string, stdin, parents, expe
 			parents = true
 		case a == "--stdin":
 			stdin = true
+		case (a == "--from-file" || a == "--mode") && i+1 >= len(args):
+			return "", "", false, false, false, 0, usageError{a + " requires a value"}
 		case a == "--from-file":
-			if i+1 >= len(args) {
-				return "", "", false, false, false, usageError{"--from-file requires a path"}
-			}
 			fromFile = args[i+1]
 			i++
 		case strings.HasPrefix(a, "--from-file="):
 			fromFile = strings.TrimPrefix(a, "--from-file=")
+		case a == "--mode" || strings.HasPrefix(a, "--mode="):
+			v := strings.TrimPrefix(a, "--mode=")
+			if a == "--mode" {
+				v = args[i+1]
+				i++
+			}
+			m, ok := createModes[v]
+			if !ok {
+				return "", "", false, false, false, 0, usageError{fmt.Sprintf("--mode is 0644 or 0755, not %q", v)}
+			}
+			mode = m
 		default:
-			return "", "", false, false, false, usageError{fmt.Sprintf("unexpected %q", a)}
+			return "", "", false, false, false, 0, usageError{fmt.Sprintf("unexpected %q", a)}
 		}
 	}
-	return path, fromFile, stdin, parents, expectAbsent, nil
+	return path, fromFile, stdin, parents, expectAbsent, mode, nil
 }
 
 func parseAppendArgs(args []string) (path, hash, fromFile string, stdin bool, err error) {
