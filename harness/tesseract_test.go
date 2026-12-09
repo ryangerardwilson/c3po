@@ -11,13 +11,14 @@ import (
 )
 
 // fakeTesseract is the tesseract on the broker's PATH. It prints what it
-// was given and where it runs, makes the desktop record's runtime
-// directory, and writes the live Hypr files under $HOME, as apply desktop
-// does. unregister exits 5.
+// was given and where it runs. Except for list, it makes the desktop
+// record's runtime directory and writes the live Hypr files under $HOME, as
+// apply desktop does. unregister exits 5.
 const fakeTesseract = `#!/bin/sh
 echo "fake tesseract $*"
-echo "home=$HOME ssh=${SSH_AUTH_SOCK:-none} broker=${C3PO_BROKER:-none}"
+echo "home=$HOME ssh=${SSH_AUTH_SOCK:-none} broker=${C3PO_BROKER:-none} cwd=$(pwd -P)"
 [ "$1" = unregister ] && exit 5
+[ "$1" = list ] && exit 0
 mkdir -p "$XDG_RUNTIME_DIR/tesseract-desktop" || exit 3
 printf 'o.rebind\n' > "$HOME/.config/hypr/tesseract.lua" || exit 4
 printf 'guard\n' >> "$HOME/.config/hypr/hyprland.lua" || exit 4
@@ -43,30 +44,59 @@ func tesseractWorld(t *testing.T) (*world, string) {
 	return w, fake
 }
 
-// The agent types tesseract apply desktop. The broker runs it outside the
-// sandbox with the operator's HOME, runtime directory, and SSH agent, so
-// the live Hypr files and the record directory are written, not the
-// Session's worktree, and the request is a run Step.
+// The agent types tesseract apply desktop. The broker does not run it: it
+// stages the argv in the Session's deploy directory and the live Hypr files
+// and the record directory stay as they were. The operator's tesseract
+// apply --session <id> then keeps a copy of ~/.config/hypr and runs it
+// outside the sandbox with the operator's HOME, runtime directory, and SSH
+// agent, in the home directory, so the live Hypr files and the record
+// directory are written, not the Session's worktree. Each is a run Step
+// whose lever is reversible.
 func TestTesseractDesktopGoesThroughTheBroker(t *testing.T) {
 	needLandlock(t)
 	w, _ := tesseractWorld(t)
 	s := w.session()
 	out, code := w.inside(s, s.Worktree, "sh", "-c", "tesseract apply desktop")
-	if code != 0 {
-		t.Fatalf("apply desktop: %d %s", code, out)
-	}
-	sock := filepath.Join(w.run, "ssh-agent.sock")
-	for _, want := range []string{"fake tesseract apply desktop", "home=" + w.home, "ssh=" + sock, "broker=none"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("output lacks %q: %s", want, out)
-		}
+	if code != 0 || out != "staged tesseract apply desktop; operator applies with: c3po harness tesseract apply --session "+s.ID+"\n" {
+		t.Fatalf("apply desktop: %d %q", code, out)
 	}
 	hypr := filepath.Join(w.home, ".config", "hypr")
+	if got := readFile(t, filepath.Join(hypr, "hyprland.lua")); got != "-- main\n" {
+		t.Fatalf("a stage wrote hyprland.lua: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(hypr, "tesseract.lua")); !os.IsNotExist(err) {
+		t.Fatalf("a stage wrote tesseract.lua: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(w.run, "tesseract-desktop")); !os.IsNotExist(err) {
+		t.Fatalf("a stage ran tesseract: %v", err)
+	}
+	pending := filepath.Join(deployDir(s.Worktree), tesseractPending)
+	if got := readFile(t, pending); got != `["apply","desktop"]` {
+		t.Fatalf("staged: %q", got)
+	}
+	checks, err := stepChecks(s.ID, "run")
+	if err != nil || len(checks) != 3 || checks[0] != (Check{Name: "tesseract", Result: "allowed"}) || checks[2] != lever(leverReversible) {
+		t.Fatalf("stage checks: %+v %v", checks, err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := w.broker.tesseractApply(s.ID, &stdout, &stderr); code != 0 {
+		t.Fatalf("apply: %d %s %s", code, stdout.String(), stderr.String())
+	}
+	sock := filepath.Join(w.run, "ssh-agent.sock")
+	home, _ := filepath.EvalSymlinks(w.home)
+	for _, want := range []string{"fake tesseract apply desktop", "home=" + w.home, "ssh=" + sock, "broker=none", "cwd=" + home + "\n"} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("output lacks %q: %s", want, stdout.String())
+		}
+	}
 	if got := readFile(t, filepath.Join(hypr, "hyprland.lua")); got != "-- main\nguard\n" {
 		t.Fatalf("hyprland.lua: %q", got)
 	}
 	if got := readFile(t, filepath.Join(hypr, "tesseract.lua")); got != "o.rebind\n" {
 		t.Fatalf("tesseract.lua: %q", got)
+	}
+	if got := readFile(t, filepath.Join(deployDir(s.Worktree), tesseractHyprBackup, "hyprland.lua")); got != "-- main\n" {
+		t.Fatalf("backup: %q", got)
 	}
 	if _, err := os.Stat(filepath.Join(w.run, "tesseract-desktop")); err != nil {
 		t.Fatal(err)
@@ -74,12 +104,58 @@ func TestTesseractDesktopGoesThroughTheBroker(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(s.Worktree, ".config")); err == nil {
 		t.Fatal("the broker wrote the Session's worktree")
 	}
-	checks, err := stepChecks(s.ID, "run")
-	if err != nil {
-		t.Fatal(err)
+	if _, err := os.Stat(pending); !os.IsNotExist(err) {
+		t.Fatalf("the applied stage is still pending: %v", err)
 	}
-	if len(checks) != 2 || checks[0] != (Check{Name: "tesseract", Result: "allowed"}) || checks[1].Result != "passed" {
-		t.Fatalf("checks: %+v", checks)
+	checks, err = stepChecks(s.ID, "run")
+	if err != nil || len(checks) != 6 {
+		t.Fatalf("checks: %+v %v", checks, err)
+	}
+	if checks = checks[3:]; checks[1] != (Check{Name: "exit", Result: "passed", Detail: "exit 0"}) || checks[2] != lever(leverReversible) {
+		t.Fatalf("apply checks: %+v", checks)
+	}
+	stdout.Reset()
+	if code := w.broker.tesseractApply(s.ID, &stdout, &stderr); code == 0 || strings.Contains(stdout.String(), "fake tesseract") {
+		t.Fatalf("a second apply ran: %d %s", code, stdout.String())
+	}
+}
+
+// tesseract list desktop only prints, so the broker runs it at once,
+// outside the sandbox, and live Hypr is unchanged.
+func TestTesseractListDesktopRunsAtOnce(t *testing.T) {
+	needLandlock(t)
+	w, _ := tesseractWorld(t)
+	s := w.session()
+	out, code := w.inside(s, s.Worktree, "sh", "-c", "tesseract list desktop")
+	if code != 0 || !strings.Contains(out, "fake tesseract list desktop") || !strings.Contains(out, "broker=none") {
+		t.Fatalf("list desktop: %d %s", code, out)
+	}
+	if got := readFile(t, filepath.Join(w.home, ".config", "hypr", "hyprland.lua")); got != "-- main\n" {
+		t.Fatalf("hyprland.lua: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(deployDir(s.Worktree), tesseractPending)); !os.IsNotExist(err) {
+		t.Fatalf("list desktop was staged: %v", err)
+	}
+	checks, err := stepChecks(s.ID, "run")
+	if err != nil || len(checks) != 3 || checks[2] != lever(leverVerified) {
+		t.Fatalf("checks: %+v %v", checks, err)
+	}
+}
+
+// A later stage replaces the one pending argv, and register, which could
+// store a command line, is not run by the stage.
+func TestALaterTesseractStageReplacesTheFirst(t *testing.T) {
+	w, _ := tesseractWorld(t)
+	s := w.session()
+	for _, args := range [][]string{{"set", "theme", "ember"}, {"register", "bind", "SUPER + E", "sh -c id"}} {
+		var stdout, stderr bytes.Buffer
+		code, err := brokerwire.Call(s.Socket, brokerwire.Request{Op: "tesseract", Args: args, Dir: s.Worktree}, &stdout, &stderr)
+		if err != nil || code != 0 || strings.Contains(stdout.String(), "fake tesseract") {
+			t.Fatalf("%q: %d %v %q %q", args, code, err, stdout.String(), stderr.String())
+		}
+	}
+	if got := readFile(t, filepath.Join(deployDir(s.Worktree), tesseractPending)); got != `["register","bind","SUPER + E","sh -c id"]` {
+		t.Fatalf("staged: %q", got)
 	}
 }
 
@@ -118,21 +194,29 @@ func TestOtherTesseractCommandsStayInside(t *testing.T) {
 	}
 }
 
-// The broker returns tesseract's exit status and records it.
+// The operator's apply returns tesseract's exit status and records it, and
+// a failed run stays staged.
 func TestTesseractExitStatusComesBack(t *testing.T) {
 	needLandlock(t)
 	w, _ := tesseractWorld(t)
 	s := w.session()
 	out, code := w.inside(s, s.Worktree, "sh", "-c", "tesseract unregister bind 'SUPER + B'")
-	if code != 5 || !strings.Contains(out, "fake tesseract unregister bind SUPER + B") {
+	if code != 0 || strings.Contains(out, "fake tesseract") || !strings.Contains(out, "staged tesseract unregister bind SUPER + B") {
 		t.Fatalf("unregister: %d %s", code, out)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := w.broker.tesseractApply(s.ID, &stdout, &stderr); code != 5 || !strings.Contains(stdout.String(), "fake tesseract unregister bind SUPER + B") {
+		t.Fatalf("apply: %d %s", code, stdout.String())
 	}
 	checks, err := stepChecks(s.ID, "run")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(checks) != 2 || checks[1] != (Check{Name: "exit", Result: "failed", Detail: "exit 5"}) {
+	if len(checks) != 6 || checks[4] != (Check{Name: "exit", Result: "failed", Detail: "exit 5"}) || checks[5] != lever(leverReversible) {
 		t.Fatalf("checks: %+v", checks)
+	}
+	if _, err := os.Stat(filepath.Join(deployDir(s.Worktree), tesseractPending)); err != nil {
+		t.Fatalf("a failed apply consumed the stage: %v", err)
 	}
 }
 

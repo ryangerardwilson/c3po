@@ -34,6 +34,7 @@ func (b *Broker) merge(parent *Session, req brokerwire.Request, stdout, stderr i
 		return 1
 	}
 	checks, code := b.verifyMerge(parent)
+	checks = append(checks, lever(leverVerified))
 	if err := recordStep(parent.ID, "merge", "executed", child.ID, checks); err != nil {
 		fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
 	}
@@ -73,7 +74,7 @@ func (b *Broker) mergeable(parent *Session, args []string) (*Session, string) {
 }
 
 // commitChild commits the child's worktree on its branch, unsigned until
-// the signing slice.
+// the signing slice, with hooks off.
 func commitChild(child *Session) string {
 	status, err := git(child.Worktree, "status", "--porcelain")
 	if err != nil {
@@ -91,10 +92,12 @@ func commitChild(child *Session) string {
 	return ""
 }
 
-// identity runs a git command unsigned, as the broker when the repository
-// names no committer.
+// identity runs a git command unsigned and with hooks off, as the broker
+// when the repository names no committer. Hooks off is the lever of a
+// commit or a merge: a hook in the repository runs nothing outside the
+// sandbox.
 func identity(dir string, args ...string) []string {
-	flags := []string{"-c", "commit.gpgsign=false"}
+	flags := []string{"-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"}
 	if email, _ := git(dir, "config", "user.email"); email == "" {
 		flags = append(flags, "-c", "user.name=c3po broker", "-c", "user.email=c3po@localhost")
 	}

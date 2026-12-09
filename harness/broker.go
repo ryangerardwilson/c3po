@@ -32,6 +32,9 @@ type Broker struct {
 	Config  Config
 	// Env is the environment an agent's is made from.
 	Env []string
+	// AllowKernelGaps is the operator's --allow-kernel-gaps: every sandbox
+	// this broker starts runs on a kernel whose Landlock has Gaps.
+	AllowKernelGaps bool
 
 	mu        sync.Mutex // one write at a time
 	listeners map[string]net.Listener
@@ -121,6 +124,10 @@ func (b *Broker) write(s *Session, req brokerwire.Request, stdout, stderr io.Wri
 			refusal = "worktree"
 			return fmt.Errorf("%s is outside this Session's worktree %s; the broker writes only there%s", path, s.Worktree, otherRepoHint(s, path))
 		}
+		if gitPointer(s.Worktree, path) {
+			refusal = "git_pointer"
+			return fmt.Errorf("%s is the worktree's .git pointer; the broker does not write it", path)
+		}
 		if refusal == "" && fileHash(path) != expectHash {
 			refusal = "hash"
 		}
@@ -132,6 +139,24 @@ func (b *Broker) write(s *Session, req brokerwire.Request, stdout, stderr io.Wri
 		fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
 	}
 	return code
+}
+
+// gitPointer reports whether path is the worktree's .git file or beneath
+// it, as given or with symlinks resolved.
+func gitPointer(worktree, path string) bool {
+	resolve := func(p string) string {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			return real
+		}
+		return p
+	}
+	for _, pair := range [][2]string{{worktree, path}, {resolve(worktree), resolve(path)}} {
+		rel, err := filepath.Rel(pair[0], pair[1])
+		if err == nil && (rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator))) {
+			return true
+		}
+	}
+	return false
 }
 
 // otherRepoHint names the way to change path when it sits in a git
@@ -227,7 +252,11 @@ func (b *Broker) confined(s *Session, dir string, env, argv []string) (*exec.Cmd
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.Command(b.Self, append([]string{"__confine", string(policy), "--"}, argv...)...)
+	args := []string{"__confine"}
+	if b.AllowKernelGaps {
+		args = append(args, allowKernelGaps)
+	}
+	cmd := exec.Command(b.Self, append(append(args, string(policy), "--"), argv...)...)
 	cmd.Dir = dir
 	cmd.Env = env
 	return cmd, nil

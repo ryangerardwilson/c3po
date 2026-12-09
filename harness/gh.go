@@ -5,28 +5,62 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 
 	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 )
 
-// ghRevealsLogin reports whether argv would print the operator's gh token
-// or replace that login. auth status is allowed; -t and --show-token are not.
-func ghRevealsLogin(argv []string) bool {
+var (
+	ghNumber = regexp.MustCompile(`^[0-9]+$`)
+	ghLimit  = regexp.MustCompile(`^[1-9][0-9]*$`)
+)
+
+// ghRefusal is why the broker will not run gh with argv, or "" when argv is
+// one of the allowed shapes: run list [--limit N], run view <run-id>, pr
+// list [--limit N], pr view, checks, or diff [<number>], and pr status. No
+// argument may hold a shell metacharacter, and no argument may start with
+// - except --limit followed by a positive integer. Everything else, the
+// token, the login, aliases, gists, repos, keys, and the API among it, is
+// refused.
+func ghRefusal(argv []string) string {
 	for _, a := range argv {
-		if a == "-t" || a == "--show-token" {
-			return true
+		if strings.ContainsAny(a, "!$`;|&<>\n") {
+			return fmt.Sprintf("%q holds a shell metacharacter", a)
 		}
 	}
-	if len(argv) >= 2 && argv[0] == "auth" {
-		switch argv[1] {
-		case "token", "login", "logout", "refresh", "switch":
-			return true
+	var words []string
+	limit := false
+	for i := 0; i < len(argv); i++ {
+		a := argv[i]
+		if !strings.HasPrefix(a, "-") {
+			words = append(words, a)
+			continue
 		}
+		if a != "--limit" || limit || i+1 >= len(argv) || !ghLimit.MatchString(argv[i+1]) {
+			return fmt.Sprintf("the flag %q is not allowed; only --limit <n> is", a)
+		}
+		limit = true
+		i++
 	}
-	return false
+	shape := strings.Join(words[:min(2, len(words))], " ")
+	rest := words[min(2, len(words)):]
+	ok := false
+	switch shape {
+	case "run list", "pr list":
+		ok = len(rest) == 0
+	case "run view":
+		ok = len(rest) == 1 && ghNumber.MatchString(rest[0]) && !limit
+	case "pr view", "pr checks", "pr diff":
+		ok = (len(rest) == 0 || len(rest) == 1 && ghNumber.MatchString(rest[0])) && !limit
+	case "pr status":
+		ok = len(rest) == 0 && !limit
+	}
+	if !ok {
+		return "it is not run list, run view <run-id>, pr list, pr view, pr checks, pr diff, or pr status"
+	}
+	return ""
 }
 
 // ghCommand is c3po harness gh. Inside a Session it asks the broker, which
@@ -45,10 +79,11 @@ func ghCommand(args []string, stdout, stderr io.Writer) int {
 	return 127
 }
 
-// gh runs one gh command for the Session outside the sandbox, with the
-// operator's environment so the keyring login is visible. A command that
-// would print or replace that login is refused and gh is not started. The
-// request is recorded as a run Step.
+// gh runs one allowed gh command for the Session outside the sandbox, with
+// the operator's environment so the keyring login is visible, always in the
+// Session's worktree. A command ghRefusal names, or a request made from
+// outside the worktree, is refused and gh is not started. The request is
+// recorded as a run Step; the allowlist is its lever.
 func (b *Broker) gh(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
 	detail := strings.Join(append([]string{"gh"}, req.Args...), " ")
 	refuse := func(why string, code int) int {
@@ -58,8 +93,11 @@ func (b *Broker) gh(s *Session, req brokerwire.Request, stdout, stderr io.Writer
 		}
 		return code
 	}
-	if ghRevealsLogin(req.Args) {
-		return refuse(detail+" would print or replace the personal gh login; the broker does not run it", 1)
+	if why := ghRefusal(req.Args); why != "" {
+		return refuse(detail+": "+why+"; the broker does not run it", 1)
+	}
+	if req.Dir != "" && !within(s.Worktree, req.Dir) {
+		return refuse(fmt.Sprintf("%s was asked from %s, outside this Session's worktree; the broker does not run it", detail, req.Dir), 1)
 	}
 	env := operatorEnv(b.Env)
 	bin, err := agentBinary("gh", envValue(env, "PATH"))
@@ -68,17 +106,10 @@ func (b *Broker) gh(s *Session, req brokerwire.Request, stdout, stderr io.Writer
 	}
 	cmd := exec.Command(bin, req.Args...)
 	cmd.Dir = s.Worktree
-	if info, err := os.Stat(req.Dir); err == nil && info.IsDir() && filepath.IsAbs(req.Dir) {
-		cmd.Dir = req.Dir
-	}
 	cmd.Env = env
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	code := exitCode(cmd.Run())
-	exit := Check{Name: "exit", Result: "passed", Detail: "exit 0"}
-	if code != 0 {
-		exit = Check{Name: "exit", Result: "failed", Detail: fmt.Sprintf("exit %d", code)}
-	}
-	if err := recordStep(s.ID, "run", "executed", detail, []Check{{Name: "gh", Result: "allowed"}, exit}); err != nil {
+	if err := recordStep(s.ID, "run", "executed", detail, []Check{{Name: "gh", Result: "allowed"}, exitCheck(code), lever(leverVerified)}); err != nil {
 		fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
 	}
 	return code

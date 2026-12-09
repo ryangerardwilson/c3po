@@ -199,3 +199,35 @@ func TestAgentProfiles(t *testing.T) {
 		t.Fatalf("a missing config %+v %v", empty, err)
 	}
 }
+
+// The broker does not write the worktree's .git pointer or anything
+// beneath it, and the pointer is unchanged; a normal edit still works.
+func TestBrokerRefusesTheGitPointer(t *testing.T) {
+	w := newWorld(t)
+	s := w.session()
+	pointer := filepath.Join(s.Worktree, ".git")
+	before := readFile(t, pointer)
+	var out, errb bytes.Buffer
+	for _, req := range []brokerwire.Request{
+		{Op: "patch", Dir: s.Worktree, Args: []string{"patch", ".git", "--expect-hash", fileHash(pointer), "--old", "gitdir", "--new", "gitdir: /tmp/elsewhere\n#"}},
+		{Op: "patch", Dir: s.Worktree, Args: []string{"patch", pointer, "--expect-hash", fileHash(pointer), "--old", "gitdir", "--new", "x"}},
+		{Op: "create", Dir: s.Worktree, Args: []string{"create", ".git/hooks/pre-commit", "--expect-absent", "--stdin"}, Stdin: []byte("#!/bin/sh\n")},
+	} {
+		errb.Reset()
+		if code := w.broker.write(s, req, &out, &errb); code == 0 || !strings.Contains(errb.String(), ".git pointer") {
+			t.Fatalf("%v: %d %s", req.Args, code, errb.String())
+		}
+	}
+	if got := readFile(t, pointer); got != before {
+		t.Fatalf(".git changed: %q", got)
+	}
+	n, err := countWhere("harness_check", "session_id = "+q(s.ID)+" AND name = 'git_pointer' AND result = 'refused'")
+	if err != nil || n != 3 {
+		t.Fatalf("refusals %d %v", n, err)
+	}
+	file := filepath.Join(s.Worktree, "a.txt")
+	req := brokerwire.Request{Op: "patch", Dir: s.Worktree, Args: []string{"patch", "a.txt", "--expect-hash", fileHash(file), "--old", "one", "--new", "ONE"}}
+	if code := w.broker.write(s, req, &out, &errb); code != 0 || readFile(t, file) != "ONE\n" {
+		t.Fatalf("a normal edit: %d %s", code, errb.String())
+	}
+}

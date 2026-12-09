@@ -22,16 +22,47 @@ func launcherWorld(t *testing.T) (*world, *Session, string) {
 	return w, s, filepath.Join(w.home, launcherScript)
 }
 
-// The agent types c3po harness launcher. The broker copies the worktree's
-// script onto the live one under the operator's home, mode 0755 even over
-// an existing file, prints the live path, and records a run Step.
+// The agent types c3po harness launcher. The broker stages the worktree's
+// script, a diff, and a backup of the live one in the Session's deploy
+// directory, which the sandbox cannot write, and leaves the live script
+// alone. The operator's launcher apply --session <id> then writes the
+// stage onto the live script, mode 0755 even over an existing file, and
+// prints the live path. Each is a run Step whose lever is reversible.
 func TestLauncherGoesThroughTheBroker(t *testing.T) {
 	needLandlock(t)
 	w, s, live := launcherWorld(t)
 	writeFile(t, live, "#!/bin/sh\nold\n")
 	out, code := w.inside(s, s.Worktree, w.broker.Self, "harness", "launcher")
-	if code != 0 || out != live+"\n" {
+	dir := deployDir(s.Worktree)
+	pending := filepath.Join(dir, launcherPending)
+	if code != 0 || out != "staged "+pending+"; operator applies with: c3po harness launcher apply --session "+s.ID+"\n" {
 		t.Fatalf("launcher: %d %q", code, out)
+	}
+	if got := readFile(t, live); got != "#!/bin/sh\nold\n" {
+		t.Fatalf("a stage wrote the live script: %q", got)
+	}
+	if got := readFile(t, pending); got != launcherBody {
+		t.Fatalf("staged: %q", got)
+	}
+	if got := readFile(t, filepath.Join(dir, launcherBackup)); got != "#!/bin/sh\nold\n" {
+		t.Fatalf("backup: %q", got)
+	}
+	if diff := readFile(t, filepath.Join(dir, launcherDiff)); !strings.Contains(diff, "-old") || !strings.Contains(diff, "+exec chromium") {
+		t.Fatalf("diff: %q", diff)
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o700 || filepath.Dir(dir) != filepath.Dir(s.Worktree) {
+		t.Fatalf("deploy dir: %v %v", info, err)
+	}
+	if out, code := w.inside(s, s.Worktree, "sh", "-c", "echo x > "+pending); code == 0 {
+		t.Fatalf("the sandbox wrote the stage: %s", out)
+	}
+	checks, err := stepChecks(s.ID, "run")
+	if err != nil || len(checks) != 3 || checks[0] != (Check{Name: "launcher", Result: "allowed"}) || checks[2] != lever(leverReversible) {
+		t.Fatalf("stage checks: %+v %v", checks, err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := w.broker.launcherApply(s.ID, &stdout, &stderr); code != 0 || stdout.String() != live+"\n" {
+		t.Fatalf("apply: %d %q %q", code, stdout.String(), stderr.String())
 	}
 	if got := readFile(t, live); got != launcherBody {
 		t.Fatalf("live script: %q", got)
@@ -40,21 +71,53 @@ func TestLauncherGoesThroughTheBroker(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o755 {
 		t.Fatalf("mode: %v %v", info.Mode(), err)
 	}
-	checks, err := stepChecks(s.ID, "run")
-	if err != nil || len(checks) != 2 || checks[0] != (Check{Name: "launcher", Result: "allowed"}) || checks[1].Result != "passed" {
+	if got := readFile(t, filepath.Join(dir, launcherBackup)); got != "#!/bin/sh\nold\n" {
+		t.Fatalf("backup after apply: %q", got)
+	}
+	checks, err = stepChecks(s.ID, "run")
+	if err != nil || len(checks) != 6 {
 		t.Fatalf("checks: %+v %v", checks, err)
+	}
+	if checks = checks[3:]; checks[1] != (Check{Name: "write", Result: "passed", Detail: live}) || checks[2] != lever(leverReversible) {
+		t.Fatalf("apply checks: %+v", checks)
 	}
 }
 
-// The live Hypr directory is made when it is missing.
+// The live Hypr directory is made when it is missing, on apply.
 func TestLauncherMakesTheHyprDirectory(t *testing.T) {
 	needLandlock(t)
 	w, s, live := launcherWorld(t)
 	if out, code := w.inside(s, s.Worktree, w.broker.Self, "harness", "launcher"); code != 0 {
 		t.Fatalf("launcher: %d %s", code, out)
 	}
+	if _, err := os.Stat(filepath.Join(deployDir(s.Worktree), launcherBackup)); !os.IsNotExist(err) {
+		t.Fatalf("a backup of no live script: %v", err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := w.broker.launcherApply(s.ID, &stdout, &stderr); code != 0 {
+		t.Fatalf("apply: %d %s", code, stderr.String())
+	}
 	if got := readFile(t, live); got != launcherBody {
 		t.Fatalf("live script: %q", got)
+	}
+}
+
+// With nothing staged the operator's apply is refused and writes nothing.
+// It reads only the stage, not a path the agent names.
+func TestLauncherApplyWithoutAStageIsRefused(t *testing.T) {
+	w, s, live := launcherWorld(t)
+	var stdout, stderr bytes.Buffer
+	if code := w.broker.launcherApply(s.ID, &stdout, &stderr); code == 0 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "nothing is staged") {
+		t.Fatalf("apply: %d %q %q", code, stdout.String(), stderr.String())
+	}
+	if _, err := os.Stat(live); !os.IsNotExist(err) {
+		t.Fatalf("live script exists: %v", err)
+	}
+	if code := Run([]string{"launcher", "apply", "--session", s.ID, "/etc/passwd"}, &stdout, &stderr); code != 2 {
+		t.Fatalf("apply with a path: %d", code)
+	}
+	if code := w.broker.launcherApply("nosuch", &stdout, &stderr); code == 0 {
+		t.Fatal("apply of no session")
 	}
 }
 
@@ -136,5 +199,17 @@ func TestLauncherOutsideASessionFails(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	if code := Run([]string{"launcher"}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "run it inside one") {
 		t.Fatalf("outside: %d %q %q", code, stdout.String(), stderr.String())
+	}
+}
+
+// Inside a Session the operator's apply is refused: the agent does not
+// approve its own stage.
+func TestApplyInsideASessionIsRefused(t *testing.T) {
+	t.Setenv("C3PO_BROKER", filepath.Join(t.TempDir(), "broker.sock"))
+	for _, args := range [][]string{{"launcher", "apply", "--session", "x"}, {"tesseract", "apply", "--session", "x"}} {
+		var stdout, stderr bytes.Buffer
+		if code := Run(args, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "outside every Session") {
+			t.Fatalf("%q: %d %q %q", args, code, stdout.String(), stderr.String())
+		}
 	}
 }

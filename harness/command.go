@@ -103,21 +103,37 @@ the launcher's broker, from inside a Session, and its setup outside
   c3po harness release <kind> <name>
     take or give back a Lease (inside a Session)
   c3po harness tesseract <args...>
-    what the tesseract shim in a Session runs: set, register, unregister,
-    and list, apply, snapshot, or restore desktop go to the broker, which
-    runs them outside the sandbox; any other command runs tesseract here
+    what the tesseract shim in a Session runs. list desktop goes to the
+    broker, which runs it outside the sandbox and only prints. set,
+    register, unregister, and apply, snapshot, or restore desktop go to
+    the broker, which does not run them: it stages the argv, replacing any
+    earlier stage, in the Session's deploy directory, and live Hypr stays
+    unchanged. Any other command runs tesseract here
+  c3po harness tesseract apply --session <id>
+    the operator, outside every Session, runs the desktop command that
+    Session staged, with the operator's environment in the home directory,
+    after keeping a copy of ~/.config/hypr in the deploy directory
   c3po harness gh <args...>
     what the gh shim in a Session runs: the broker runs the real gh outside
-    the sandbox, with the operator's keyring. auth token, login, logout,
-    refresh, switch, and -t or --show-token are refused. Outside a Session
-    this execs the real gh
+    the sandbox, in this Session's worktree, with the operator's keyring,
+    only for run list [--limit N], run view <run-id>, pr list [--limit N],
+    pr view, pr checks, or pr diff [<number>], and pr status. Any other
+    command or flag, a shell metacharacter, or a request from outside the
+    worktree is refused. Outside a Session this execs the real gh
   c3po harness launcher
-    ask the broker to write this Session's worktree file
-    .config/hypr/launch-chromium-devtools.sh onto the live
-    ~/.config/hypr/launch-chromium-devtools.sh, mode 0755, and print the
-    live path (inside a Session)
+    ask the broker to stage this Session's worktree file
+    .config/hypr/launch-chromium-devtools.sh for the live
+    ~/.config/hypr/launch-chromium-devtools.sh: the bytes, a diff, and a
+    backup of the live file go in the Session's deploy directory, and the
+    live file is unchanged (inside a Session)
+  c3po harness launcher apply --session <id>
+    the operator, outside every Session, writes the bytes that Session
+    staged onto the live launcher script, mode 0755, after keeping a backup,
+    and prints the live path
   c3po harness gaps
-    print what this kernel's Landlock cannot enforce
+    print what this kernel's Landlock cannot enforce. When it names
+    anything, c3po claude, codex, and grok refuse to start unless the
+    operator passes --allow-kernel-gaps
 `
 
 // Run is c3po harness.
@@ -170,13 +186,18 @@ func toBroker(op string, args []string, stdout, stderr io.Writer) int {
 	return code
 }
 
-// ConfineMain is c3po __confine <policy> -- <program> [args...]. It confines
-// this process with Landlock and executes program in its place, so the
-// program and everything it starts stay confined. It refuses to run the
-// program unconfined.
+// ConfineMain is c3po __confine [--allow-kernel-gaps] <policy> --
+// <program> [args...]. It confines this process with Landlock and executes
+// program in its place, so the program and everything it starts stay
+// confined. It refuses to run the program unconfined, and refuses a kernel
+// whose Landlock has gaps unless --allow-kernel-gaps is given.
 func ConfineMain(args []string, stderr io.Writer) int {
+	allow := len(args) > 0 && args[0] == allowKernelGaps
+	if allow {
+		args = args[1:]
+	}
 	if len(args) < 3 || args[1] != "--" {
-		fmt.Fprintln(stderr, "usage: c3po __confine <policy-json> -- <program> [args...]")
+		fmt.Fprintln(stderr, "usage: c3po __confine [--allow-kernel-gaps] <policy-json> -- <program> [args...]")
 		return 2
 	}
 	var p landlock.Policy
@@ -190,8 +211,13 @@ func ConfineMain(args []string, stderr io.Writer) int {
 		return 127
 	}
 	runtime.LockOSThread()
-	for _, gap := range landlock.Gaps() {
+	gaps := landlock.Gaps()
+	for _, gap := range gaps {
 		fmt.Fprintln(stderr, "c3po: sandbox:", gap)
+	}
+	if refuseForGaps(gaps, allow) {
+		fmt.Fprintf(stderr, "c3po: sandbox: this kernel cannot enforce the policy; refusing without %s\n", allowKernelGaps)
+		return 1
 	}
 	if err := landlock.Restrict(p); err != nil {
 		fmt.Fprintln(stderr, "c3po: sandbox:", err)

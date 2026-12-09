@@ -184,12 +184,15 @@ func TestAMergeIsVerifiedOnTheMergedResult(t *testing.T) {
 		t.Fatal("the failed merge was not reversed")
 	}
 	checks, _ := stepChecks(parent.ID, "merge")
-	reversed := false
+	reversed, levers := false, 0
 	for _, c := range checks {
 		reversed = reversed || (c.Result == "failed" && c.Reversal != "")
+		if c == lever(leverVerified) {
+			levers++
+		}
 	}
-	if !reversed {
-		t.Fatalf("no reversed check %+v", checks)
+	if !reversed || levers != 2 {
+		t.Fatalf("no reversed check or levers %d: %+v", levers, checks)
 	}
 	closed, err := w.broker.close(parent)
 	if err != nil || len(closed.Bypass) != 0 {

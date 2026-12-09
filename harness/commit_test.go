@@ -2,9 +2,12 @@ package harness
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 )
 
 // Inside a Session, c3po harness commit -m ship commits the worktree on the
@@ -111,4 +114,29 @@ func TestATaskSessionCommitsItsOwnBranch(t *testing.T) {
 		t.Fatalf("merge of the task session %d: %s", code, got)
 	}
 	assertRefused(t, requester, "merge", "merge")
+}
+
+// A pre-commit hook that fails does not stop c3po harness commit: the
+// broker commits with hooks off, and that is the Step's lever.
+func TestACommitRunsNoHooks(t *testing.T) {
+	w := newWorld(t)
+	s := w.session()
+	hook := filepath.Join(w.repo, ".git", "hooks", "pre-commit")
+	writeFile(t, hook, "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(s.Worktree, "a.txt"), "ONE\n")
+	var out, errb bytes.Buffer
+	code, err := brokerwire.Call(s.Socket, brokerwire.Request{Op: "commit", Args: []string{"-m", "ship"}, Dir: s.Worktree}, &out, &errb)
+	if err != nil || code != 0 {
+		t.Fatalf("commit %d %v: %s %s", code, err, out.String(), errb.String())
+	}
+	if subject, err := git(w.repo, "log", "-1", "--format=%s", s.Branch); err != nil || subject != "ship" {
+		t.Fatalf("subject %q %v", subject, err)
+	}
+	checks, err := stepChecks(s.ID, "commit")
+	if err != nil || len(checks) != 2 || checks[1] != lever(leverVerified) {
+		t.Fatalf("checks: %+v %v", checks, err)
+	}
 }

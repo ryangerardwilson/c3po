@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/ryangerardwilson/c3po/harness/internal/landlock"
 	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 )
 
@@ -25,12 +26,43 @@ type Launcher struct {
 	Stderr io.Writer
 }
 
-// Launch starts agent with args unchanged. Inside a Session it asks the
-// broker for a child instead. Outside, it opens a Session, starts the
-// broker on its socket, runs the agent confined in the Session's worktree
-// with its credentials, and on exit reconciles and closes the Session. The
-// exit status is the agent's.
+// allowKernelGaps is the operator's flag to start agents on a kernel whose
+// Landlock cannot enforce the whole policy. It is a launcher argument and a
+// c3po __confine argument, never an environment variable, so an agent
+// cannot set it for the launch that confines it.
+const allowKernelGaps = "--allow-kernel-gaps"
+
+// refuseForGaps reports whether a launch is refused: this kernel's Landlock
+// has gaps and the operator did not pass --allow-kernel-gaps. No gaps never
+// refuses.
+func refuseForGaps(gaps []string, allow bool) bool {
+	return len(gaps) > 0 && !allow
+}
+
+// stripAllowKernelGaps is args without --allow-kernel-gaps, and whether it
+// was there. The agent never sees it.
+func stripAllowKernelGaps(args []string) ([]string, bool) {
+	out := make([]string, 0, len(args))
+	allow := false
+	for _, a := range args {
+		if a == allowKernelGaps {
+			allow = true
+			continue
+		}
+		out = append(out, a)
+	}
+	return out, allow
+}
+
+// Launch starts agent with args unchanged but for --allow-kernel-gaps.
+// Inside a Session it asks the broker for a child instead. Outside, it
+// refuses a kernel with Landlock gaps unless the operator passed
+// --allow-kernel-gaps, then opens a Session, starts the broker on its
+// socket, runs the agent confined in the Session's worktree with its
+// credentials, and on exit reconciles and closes the Session. The exit
+// status is the agent's.
 func (l Launcher) Launch(agent string, args []string) int {
+	args, allow := stripAllowKernelGaps(args)
 	if sock := brokerwire.Socket(); sock != "" && os.Getenv(brokerwire.SessionEnv) != "" {
 		if agent == "grok" {
 			if _, resume, _ := grokResumeFlag(args); resume {
@@ -44,7 +76,15 @@ func (l Launcher) Launch(agent string, args []string) int {
 		}
 		return code
 	}
+	if gaps := landlock.Gaps(); refuseForGaps(gaps, allow) {
+		for _, gap := range gaps {
+			fmt.Fprintln(l.Stderr, "c3po: sandbox:", gap)
+		}
+		fmt.Fprintf(l.Stderr, "c3po: this kernel cannot enforce the sandbox policy; not starting %s. Pass %s to start it anyway\n", agent, allowKernelGaps)
+		return 1
+	}
 	b := l.Broker
+	b.AllowKernelGaps = allow
 	p, ok := b.Config.Profile(agent, b.Host.Home)
 	if !ok {
 		fmt.Fprintf(l.Stderr, "c3po: unknown agent %q\n", agent)
@@ -225,16 +265,21 @@ start an agent inside the harness
   the broker, the only writer of that worktree. The agent runs under
   Landlock: the worktree is read-only, secrets and escape sockets are
   hidden, and c3po ast patch, create, append, delete, move, and apply go
-  through the broker, and so do tesseract set, register, unregister, and
-  list, apply, snapshot, and restore desktop, which the broker runs
-  outside the sandbox, and so does gh, which the broker runs with the
-  operator's keyring, and so does c3po harness launcher, which writes the
-  worktree's .config/hypr/launch-chromium-devtools.sh onto the live one.
-  Before Grok starts,
+  through the broker. tesseract list desktop runs in the broker; set,
+  register, unregister, and apply, snapshot, and restore desktop are
+  staged for the operator's c3po harness tesseract apply --session <id>.
+  gh run list, run view, and pr list, view, checks, diff, and status run
+  in the broker with the operator's keyring; other gh is refused. c3po
+  harness launcher stages the worktree's
+  .config/hypr/launch-chromium-devtools.sh for the operator's c3po harness
+  launcher apply --session <id>. Before Grok starts,
   the launcher records that worktree in ~/.grok/trusted_folders.toml.
   c3po grok --resume, -r, --continue, and -c reopen that Grok session's worktree.
   Credentials come from
   nebula crypt load <vault> ([agents.<name>] vault in the harness config).
   On exit the broker reports each file changed outside it as a bypass.
   Inside a Session, the same command asks the broker for a child Session.
+  When c3po harness gaps names anything this kernel's Landlock cannot
+  enforce, the launch is refused unless the operator passes
+  --allow-kernel-gaps, which the agent never sees.
 `
