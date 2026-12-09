@@ -1,6 +1,110 @@
 # c3po
 
-c3po is the agent CLI. Agents use those commands and do not open a screen. The apps are `ast`, `clippy`, `deport`, `dirt`, `gcal`, `gdrive`, `gmail`, `idealake`, `looptab`, `notify`, `pass`, `slack`, and `tunnel`. `r2d2` is the terminal program. Running `r2d2` opens a screen menu. The screens are `web`, `cyclotree`, `l`, `o`, `tunnel`, `gdrive`, `pass`, `deport`, `xl`, `looptab`, and `slack`. `r2d2 web` is the ryangerardwilson.com admin screen. There is no `c3po tui` command. The neuro-linguistic programming trainer is the crusade mode `crusade -m nlp`. `c3po pass` runs `nebula crypt`. `r2d2 pass` stays the item screen and reaches 1Password through `nebula crypt`. `c3po tunnel` and `r2d2 tunnel` run `nebula tunnel`.
+c3po is a harness for CLI coding agents on Linux: it starts Claude Code, Codex, and Grok Build inside a sandbox they cannot leave, and it is the only path by which they can change a repository. It is for an operator who runs several agents at once and wants to trust the result without reading every step.
+
+It also carries the command-line tools those agents use (`ast`, `gmail`, `slack`, and others). [r2d2](https://github.com/ryangerardwilson/r2d2) is the operator's terminal program over the same tools; agents never open a screen.
+
+## What the harness guarantees
+
+- **An agent cannot write a repository directly.** Each agent runs under Landlock with its worktree read-only. `sed -i` on a repo file fails in the kernel. Edits go through `c3po ast`, which a broker outside the sandbox applies after a hash check and a complexity gate.
+- **Each agent works alone.** Every launch is a Session with its own git worktree, scratch directory, and build directory.
+- **Secrets and escape routes are hidden.** SSH and GnuPG keys, the 1Password token, the gh login, and the tmux, D-Bus, Docker, SSH agent, and Wayland sockets are not reachable from inside.
+- **Spawned agents are bound too.** When an agent starts another agent, the broker opens a child Session that is never wider than its parent, within limits the operator sets.
+- **Nothing reaches the live desktop without the operator.** A change to live files is staged with a diff and a backup, and the operator applies it by hash from outside the Session.
+- **Everything is recorded.** Each request to the broker is a Step with its Checks in c3po's sqlite file. On exit, any file changed without the broker is reported as a bypass.
+
+The network is not filtered and commits are not signed. Tests and builds an agent runs are contained by the sandbox, not judged by it.
+
+## Quick start
+
+Requires Linux with Landlock, Go, git, and [nebula](https://github.com/ryangerardwilson/nebula).
+
+```sh
+git clone https://github.com/ryangerardwilson/c3po
+cd c3po
+./install.sh
+```
+
+This installs `c3po` to `$C3PO_INSTALL_DIR` or `~/.local/bin`, with an `rgw-ast` link to the same binary. When reinstalling from a checkout whose version has not moved, run `c3po version bump patch|minor|major` and commit first.
+
+Check what this kernel can enforce:
+
+```sh
+c3po harness gaps
+```
+
+If it names a gap, the launcher refuses to start an agent unless you pass `--allow-kernel-gaps`.
+
+Write the harness config at `~/.config/c3po/harness/config.toml`. Every field is optional, but with no `[spawn]` section every spawn is refused, and with no vault an agent starts without credentials.
+
+```toml
+checks = ["<command run in the worktree when a Session closes and after a merge>"]
+
+[spawn]
+depth = 2
+fanout = 8
+budget = 16
+
+[agents.claude]
+vault = "<1Password vault read with nebula crypt load>"
+
+[[task]]
+repo = "<another repository a Session may ask to work on>"
+agents = ["claude"]
+```
+
+Make the bare agent names go through the harness by writing the shims to a directory that comes first on `PATH`:
+
+```sh
+c3po harness shims <dir>
+```
+
+Start an agent from inside a git repository:
+
+```sh
+c3po claude
+```
+
+## Usage
+
+### Start an agent
+
+```sh
+c3po claude [args...]
+c3po codex [args...]
+c3po grok [args...]
+```
+
+Arguments go to the agent unchanged. `c3po grok --resume` reopens that Grok session's worktree. When the agent exits, c3po runs the configured checks, reports bypasses, and closes the Session. The agent's work stays on the branch `c3po/<session-id>` for you to merge.
+
+### Inside a Session
+
+These are what an agent runs. Each is a request to the broker.
+
+| Command | What it does |
+|---|---|
+| `c3po ast patch`, `create`, `append`, `delete`, `move`, `apply` | Change files in the Session's worktree, by hash |
+| `claude`, `codex`, `grok` | Open a child Session |
+| `c3po harness task --repo <path> [--read-only] <agent>` | Open a Session on another repository listed under `[[task]]` |
+| `c3po harness merge <child-session>` | Merge a closed child and run the checks; a failed check reverses the merge |
+| `c3po harness commit [-m <message>]` | Commit the Session's worktree on its branch, hooks off |
+| `c3po harness fetch`, `rebase`, `push` | Publish the Session's branch; push is fast-forward only |
+| `c3po harness lease <kind> <name>`, `release` | Take or give back a port range, database, tunnel, or job |
+| `gh` | Read runs and pull requests, and open a pull request for the Session's branch; everything else is refused |
+| `c3po harness launcher`, `tesseract <desktop command>` | Stage a change to the live desktop for the operator |
+
+### Approve a staged change
+
+A stage prints its sha256. Review the diff in the Session's deploy directory, then apply from outside any Session with the hash you reviewed:
+
+```sh
+c3po harness launcher apply --session <id> --expect-hash <sha256>
+c3po harness tesseract apply --session <id> --expect-hash <sha256>
+```
+
+If the stage changed since you reviewed it, nothing is applied.
+
+### Tools
 
 ```sh
 c3po ast [args...]
@@ -17,47 +121,25 @@ c3po pass <vault> <item> [args...]
 c3po slack [args...]
 c3po tunnel add|remove|list|start|stop|status|logs|run
 c3po usage [prefix]
-c3po help [-f <category> [feature]]
 ```
 
-Help for every tool is `c3po help`. `c3po help -f ast` lists the ast commands, and `c3po help -f ast patch` explains one of them. `c3po help -f <category>` explains that app. Screen help is `r2d2 <screen> help`.
+`ast` traces a symbol's callers and impact, then creates, patches, and applies files by hash; new code above a complexity limit is refused. `pass` and `tunnel` run `nebula crypt` and `nebula tunnel`.
 
-`c3po` keeps its records in its own sqlite file. Each write commits locally and then runs `nebula keep mark`; [nebula](https://github.com/ryangerardwilson/nebula) keep uploads a copy to `s3://backups/c3po.sqlite` afterwards, and `nebula keep restore` brings a missing file back. `c3po usage` lists every catalog feature that has never been used, then the ones that have, with separate counts for a human, an agent, and a service. Each run adds to a daily counter in that sqlite and returns without waiting. A background worker writes usage to that file and marks it for nebula keep. The record does not store arguments.
-
-`ast` is the AST-aware agent boundary: trace a symbol, then create, patch, and apply files by hash. `cyclotree` shows the calls of one function. With no symbol, the tree starts at the program entrypoint and includes every call reached from it. Each row is that function, its cyclomatic complexity, and how many levels of calls can be opened under it. The screen is white and updates as those files change. A nested row shows its file relative to the caller. The bottom shows the call chain from the root to the row under the cursor, then that row's full path. `enter` opens that file in vim at its line. `?` toggles the shortcut list. `j` and `k` move, `l` opens the calls, and `h` moves to the caller. A call back to a function already on the path is marked `cycle` and stays closed.
-
-The installed names are `c3po` and `rgw-ast`. `rgw-ast` is the same binary, for tools that still launch that command. `xl` is a screen, `r2d2 xl`, and is not a separate command. `c3po idealake` stores one-line ideas of at most 300 characters by topic. `search` ranks one topic by meaning. `contains` matches the lowercase text. `c3po clippy` copies a multiline text to the Wayland clipboard and does not print it. `c3po dirt` prints every dirty git repository under the home directory, or under `c3po dirt <path>`, one line per repository: `~/src/app: M2 +3 -7 ??5`. A path under home uses `~/`. `M` is modified, `+` added, `-` deleted, and `??` untracked. It only reads. It does not enter the home directory's `.local`. There is no dirt screen. `c3po notify` sends an omarchy-shell toast through the `ryan.notify` overlay, which `install.sh` installs from `notify/plugin/`. `c3po looptab` registers jobs files and installs them onto the Looptab scheduler. It does not open vim. `r2d2 looptab` lists Looptab jobs. Enter runs the selected job once through `looptab now`, and `e` edits the jobs file in vim and asks c3po to install it. `r2d2 slack` shows the Slack desk. `h` and `l` switch workspace. The table is direct messages, tags, and what to know. Enter opens the row. `r` marks it read on the desk. Opening a row does not mark it read. `s` syncs the desk from Slack. The screen also syncs about every 10 minutes. The screen shows when the desk last synced. `cx` and `complexity` are not installed.
-
-## Design constraints
-
-Agents can edit code, but every edit must be inspectable and reversible.
-
-- The `ast` agent traces a symbol’s callers and impact before any change.
-- Patches are applied only against the file’s current hash. Concurrent agents or stale context cannot silently overwrite work.
-- New code above a complexity limit is refused.
-- Usage is counted separately for humans, agents, and services so the human remains the source of truth for what actually ran.
-- The companion TUI (`r2d2`) keeps the same tools visible to the operator.
-
-This is the smallest system that lets agents ship while still protecting invariants. Specs (OpenSpec proposals with GIVEN/WHEN/THEN) remain the source of truth; the code is an implementation of the accepted spec.
-
-## Install
-
-Public source is https://github.com/ryangerardwilson/c3po. Release tags are `vX.Y.Z`. The source version is 0.6.0.
-
-From a checkout:
+### Skills
 
 ```sh
-./install.sh
+c3po skills save|remove|rename --tier public|private ...
+c3po skills list|get --tier private ...
+c3po skills promote --name <name> --repo <checkout> --path <dir> [--apply]
 ```
 
-The binary is installed to `$C3PO_INSTALL_DIR` or `~/.local/bin`, with an `rgw-ast` symlink beside it. An `xl` symlink that points at this binary is removed. A standalone `~/.local/bin/notify` binary or symlink is removed, and the `ryan.notify` omarchy-shell plugin is copied from `notify/plugin/` to `${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/ryan.notify/`. A clean install reports `c3po <version>+<commit>`. Uncommitted changes add `-dirty`. A commit that is installed moves that version with `c3po version bump`.
+A public skill is committed to the skills git checkout and pushed. A private skill is one `SKILL.md` in `nebula s3`. `promote` prints the diff that publishing a private skill would make and writes only with `--apply`. An agent is refused every skills command.
 
-Go installs the same module without the `rgw-ast` link:
+### Help and records
 
-```sh
-GOBIN="$HOME/.local/bin" go install github.com/ryangerardwilson/c3po/cmd/c3po@v0.4.0
-ln -sfn c3po "$HOME/.local/bin/rgw-ast"
-```
+`c3po help` lists every tool, `c3po help -f <category> [feature]` explains one, and `c3po harness help` covers the harness commands in full.
+
+c3po keeps its records, including Sessions, Steps, Checks, and Leases, in one sqlite file that `nebula keep` backs up to `s3://backups/c3po.sqlite`. `c3po usage` lists which features have been used, counted separately for a human, an agent, and a service.
 
 ## Develop
 
@@ -65,4 +147,6 @@ ln -sfn c3po "$HOME/.local/bin/rgw-ast"
 GOWORK=off go test ./...
 ```
 
-Part of an open-source harness for shipping the smallest inspectable system that agents and operators can run and improve. See also [nebula](https://github.com/ryangerardwilson/nebula), [c3po](https://github.com/ryangerardwilson/c3po), [r2d2](https://github.com/ryangerardwilson/r2d2), [crusade](https://github.com/ryangerardwilson/crusade), [tesseract](https://github.com/ryangerardwilson/tesseract).
+Behaviour is specified under `openspec/specs/`, and a change to it starts as a proposal under `openspec/changes/`. `AGENTS.md` holds the rules for agents working in this repository.
+
+Part of an open-source harness for shipping the smallest inspectable system that agents and operators can run and improve. See also [nebula](https://github.com/ryangerardwilson/nebula), [r2d2](https://github.com/ryangerardwilson/r2d2), [tesseract](https://github.com/ryangerardwilson/tesseract), and [crusade](https://github.com/ryangerardwilson/crusade).
