@@ -141,6 +141,7 @@ func TestGHAllowlist(t *testing.T) {
 		{"pr", "view", "1;id"}, {"pr", "view", "$(id)"}, {"pr", "view", "`id`"}, {"pr", "view", "1|id"},
 		{"pr", "view", "1&"}, {"pr", "view", "<x"}, {"pr", "view", ">x"}, {"pr", "view", "1\nid"},
 		{"pr", "status", "x"}, {"pr", "create"}, {"pr", "merge", "1"}, {"run", "rerun", "1"},
+		{"pr", "close", "1"}, {"pr", "comment", "1", "--body", "x"},
 	} {
 		if why := ghRefusal(argv); why == "" {
 			t.Errorf("%q allowed", argv)
@@ -157,5 +158,119 @@ func TestGHConfigIsHidden(t *testing.T) {
 	s := w.session()
 	if out, code := w.inside(s, s.Worktree, "cat", path); code == 0 || strings.Contains(out, "rejected") {
 		t.Fatalf("read hosts.yml inside: %d %s", code, out)
+	}
+}
+
+func TestGHPRCreateShape(t *testing.T) {
+	for _, argv := range [][]string{
+		{"pr", "create", "--title", "Fix it; then | & $HOME `x` <y> !", "--body", "Why: a & b"},
+		{"pr", "create", "--body", "b", "--title", "t", "--draft", "--base", "main"},
+		{"pr", "create", "--fill"}, {"pr", "create", "--fill", "--draft"}, {"pr", "create", "--base", "release/1.2", "--fill"},
+		{"pr", "create", "--title", "--repo x", "--body", "-R y"},
+	} {
+		if why := ghRefusal(argv); why != "" {
+			t.Errorf("%q refused: %s", argv, why)
+		}
+	}
+	for _, argv := range [][]string{
+		{"pr", "create", "--title", "t"}, {"pr", "create", "--body", "b"}, {"pr", "create", "--draft"},
+		{"pr", "create", "--fill", "--title", "t", "--body", "b"}, {"pr", "create", "--title=t", "--body", "b"},
+		{"pr", "create", "--title", "", "--body", "b"}, {"pr", "create", "--title", "t", "--body", "  "},
+		{"pr", "create", "--title", "a\nb", "--body", "b"}, {"pr", "create", "--title", "t", "--body", "a\rb"},
+		{"pr", "create", "--title"}, {"pr", "create", "--fill", "--repo", "o/r"}, {"pr", "create", "--fill", "-R", "o/r"},
+		{"pr", "create", "--fill", "--head", "other"}, {"pr", "create", "--fill", "--body-file", "f"},
+		{"pr", "create", "--fill", "--web"}, {"pr", "create", "--fill", "--fill"}, {"pr", "create", "--fill", "--draft", "--draft"},
+		{"pr", "create", "--fill", "--base"}, {"pr", "create", "--fill", "--base", "-x"}, {"pr", "create", "--fill", "--base", "a..b"},
+		{"pr", "create", "--fill", "--base", "a;b"}, {"pr", "create", "--fill", "--base", "main", "--base", "dev"},
+		{"pr", "create", "--fill", "extra"}, {"pr", "create", "--fill", "--label", "x"}, {"pr", "create", "--fill", "--reviewer", "x"},
+		{"pr", "create", "--fill", "--assignee", "@me"}, {"pr", "create", "--fill", "--title", "t"},
+	} {
+		if why := ghRefusal(argv); why == "" {
+			t.Errorf("%q allowed", argv)
+		}
+	}
+}
+
+// gh pr create with a title and body runs the fake gh in the worktree
+// when HEAD is the Session's branch, passes the punctuation through
+// untouched, adds no --head, and records a reversible Step.
+func TestGHPRCreateRunsOnTheSessionsBranch(t *testing.T) {
+	w := ghWorld(t)
+	s := w.session()
+	args := []string{"pr", "create", "--title", "Fix; it | & $HOME", "--body", "why & how", "--draft"}
+	var stdout, stderr bytes.Buffer
+	code, err := brokerwire.Call(s.Socket, brokerwire.Request{Op: "gh", Args: args, Dir: t.TempDir()}, &stdout, &stderr)
+	if err == nil && code == 0 {
+		t.Fatalf("a request from outside the worktree ran: %q", stdout.String())
+	}
+	stdout.Reset()
+	code, err = brokerwire.Call(s.Socket, brokerwire.Request{Op: "gh", Args: args, Dir: s.Worktree}, &stdout, &stderr)
+	if err != nil || code != 0 || !strings.Contains(stdout.String(), "fake gh pr create --title Fix; it | & $HOME --body why & how --draft\n") {
+		t.Fatalf("pr create: %d %v %q %q", code, err, stdout.String(), stderr.String())
+	}
+	if strings.Contains(stdout.String(), "--head") {
+		t.Fatalf("the broker passed --head: %q", stdout.String())
+	}
+	root, _ := filepath.EvalSymlinks(s.Worktree)
+	if !strings.Contains(stdout.String(), "cwd="+root+"\n") {
+		t.Fatalf("gh did not run in the worktree %s: %s", root, stdout.String())
+	}
+	checks, err := stepChecks(s.ID, "run")
+	if err != nil || len(checks) != 4 || checks[3] != lever(leverReversible) {
+		t.Fatalf("checks: %+v %v", checks, err)
+	}
+}
+
+// --repo, --head, a title with a newline, a worktree on another branch, and
+// a detached HEAD do not start gh.
+func TestGHPRCreateIsRefusedOffTheSessionsBranch(t *testing.T) {
+	w := ghWorld(t)
+	s := w.session()
+	call := func(args ...string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		code, err := brokerwire.Call(s.Socket, brokerwire.Request{Op: "gh", Args: args, Dir: s.Worktree}, &stdout, &stderr)
+		if err != nil || code == 0 || strings.Contains(stdout.String(), "fake gh") || !strings.Contains(stderr.String(), "does not run it") {
+			t.Fatalf("%q: %d %v %q %q", args, code, err, stdout.String(), stderr.String())
+		}
+		return stderr.String()
+	}
+	call("pr", "create", "--fill", "--repo", "o/r")
+	call("pr", "create", "--fill", "--head", "other")
+	call("pr", "create", "--title", "a\nb", "--body", "b")
+	if _, err := git(s.Worktree, "checkout", "-q", "-b", "other"); err != nil {
+		t.Fatal(err)
+	}
+	if why := call("pr", "create", "--fill"); !strings.Contains(why, "on other, not this Session's branch") {
+		t.Fatalf("other branch: %s", why)
+	}
+	if _, err := git(s.Worktree, "checkout", "-q", "--detach"); err != nil {
+		t.Fatal(err)
+	}
+	if why := call("pr", "create", "--fill"); !strings.Contains(why, "on HEAD, not this Session's branch") {
+		t.Fatalf("detached: %s", why)
+	}
+	if n, err := countWhere("harness_step", "session_id = "+q(s.ID)+" AND outcome = 'refused' AND action = 'run'"); err != nil || n != 5 {
+		t.Fatalf("refused steps %d %v", n, err)
+	}
+}
+
+// Stand-ins for ~/.aws and ~/.netrc under the test home cannot be read
+// from inside.
+func TestAWSAndNetrcAreHidden(t *testing.T) {
+	needLandlock(t)
+	w := newWorld(t)
+	aws := filepath.Join(w.home, ".aws", "credentials")
+	netrc := filepath.Join(w.home, ".netrc")
+	writeFile(t, aws, "aws_secret_access_key = rejected\n")
+	writeFile(t, netrc, "machine example.com password rejected\n")
+	s := w.session()
+	for _, path := range []string{aws, netrc} {
+		if out, code := w.inside(s, s.Worktree, "cat", path); code == 0 || strings.Contains(out, "rejected") {
+			t.Fatalf("read %s inside: %d %s", path, code, out)
+		}
+	}
+	if out, code := w.inside(s, s.Worktree, "cat", filepath.Join(s.Worktree, "a.txt")); code != 0 || out != "one\n" {
+		t.Fatalf("read the worktree: %d %s", code, out)
 	}
 }

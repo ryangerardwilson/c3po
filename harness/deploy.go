@@ -1,22 +1,29 @@
 package harness
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 )
 
 // A broker operation is executed only when it names its lever: verified,
-// when the broker checked the request against a fixed rule before it ran,
-// or reversible, when nothing live was written or a backup was kept. An
-// operation with no lever is not executed; it is staged in the Session's
-// deploy directory for the operator to apply.
+// when the broker checked the outcome (a merge whose checks passed on the
+// merged result) or the effect is a fixed read-only command (a gh allowlist
+// read, tesseract list desktop), or reversible, when it is a content-bearing
+// change the broker did not judge and can be undone: a commit on the
+// Session's branch, a stage, an apply that kept a backup, gh pr create, or
+// a merge that failed and was reversed. An operation with no lever is not
+// executed; it is staged in the Session's deploy directory for the
+// operator to apply.
 const (
 	leverVerified   = "verified"
 	leverReversible = "reversible"
@@ -166,32 +173,55 @@ func backupTree(src, dst string) error {
 	return os.Rename(tmp, dst)
 }
 
-// parseApply is the session id of apply --session <id>.
-func parseApply(command string, args []string) (string, error) {
-	if len(args) != 3 || args[0] != "apply" || args[1] != "--session" || args[2] == "" || strings.HasPrefix(args[2], "-") {
-		return "", fmt.Errorf("usage: c3po harness %s apply --session <id>", command)
+// stageHash is the SHA-256 of the exact staged bytes, in lowercase hex. A
+// stage prints it and an apply must be given it back.
+func stageHash(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+var stageHashRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// parseApply is the session id and expected hash of apply --session <id>
+// --expect-hash <sha256>.
+func parseApply(command string, args []string) (string, string, error) {
+	if len(args) != 5 || args[0] != "apply" || args[1] != "--session" || args[2] == "" || strings.HasPrefix(args[2], "-") ||
+		args[3] != "--expect-hash" {
+		return "", "", fmt.Errorf("usage: c3po harness %s apply --session <id> --expect-hash <sha256>", command)
 	}
-	return args[2], nil
+	if !stageHashRE.MatchString(args[4]) {
+		return "", "", fmt.Errorf("--expect-hash %q is not 64 lowercase hex digits", args[4])
+	}
+	return args[2], args[4], nil
 }
 
 // operatorApply runs apply for the operator, outside every Session: it
 // refuses inside one, where the agent would be approving its own stage.
-func operatorApply(command string, args []string, stderr io.Writer, apply func(*Broker, string) int) int {
-	id, err := parseApply(command, args)
-	if err != nil {
-		fmt.Fprintln(stderr, "c3po:", err)
-		return 2
-	}
+func operatorApply(command string, args []string, stderr io.Writer, apply func(b *Broker, id, hash string) int) int {
 	if brokerwire.Socket() != "" {
 		fmt.Fprintf(stderr, "c3po harness %s apply: the operator applies a stage outside every Session\n", command)
 		return 1
+	}
+	id, hash, err := parseApply(command, args)
+	if err != nil {
+		fmt.Fprintln(stderr, "c3po:", err)
+		return 2
 	}
 	b, err := NewBroker()
 	if err != nil {
 		fmt.Fprintln(stderr, "c3po:", err)
 		return 1
 	}
-	return apply(b, id)
+	return apply(b, id, hash)
+}
+
+// checkStageHash refuses staged bytes whose hash is not the one the
+// operator reviewed, and names the hash they have now.
+func checkStageHash(body []byte, want string) error {
+	if got := stageHash(body); got != want {
+		return fmt.Errorf("the stage changed since it was reviewed: sha256 %s, not --expect-hash %s; nothing was applied", got, want)
+	}
+	return nil
 }
 
 // stagedSession is the Session an operator apply names, or why it cannot be

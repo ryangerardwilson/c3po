@@ -55,7 +55,7 @@ Each launch SHALL open one Session and SHALL record the agent, the repo, the par
 
 ### Requirement: The broker is the only writer of a session worktree
 
-The broker SHALL run outside the sandbox and SHALL be the only writer of a Session's worktree. Inside the sandbox the worktree SHALL be read-only. The agent and every process it spawns SHALL stay under a confinement that a process inside cannot drop. Inside the sandbox the scratch directory, the build directory, and the agent's own state directory SHALL be writable; the agent's settings files and the harness rules SHALL be read-only; other repos and other Sessions' worktrees SHALL be read-only or hidden; and the broker socket SHALL be reachable. A direct edit of a repo file from inside the sandbox MUST fail and MUST leave the file unchanged. This MUST hold whether or not a native hook ran. `c3po ast patch`, `create`, `append`, `delete`, `move`, and `apply` inside the sandbox SHALL be requests to the broker, which SHALL run each in the Session's worktree outside the sandbox, SHALL refuse a path outside that worktree, and SHALL record each request as a Step with its Checks. When a request writes, the broker SHALL record each file it names with its new hash, and with the empty hash for a file it removed.
+The broker SHALL run outside the sandbox and SHALL be the only writer of a Session's worktree. Inside the sandbox the worktree SHALL be read-only. The agent and every process it spawns SHALL stay under a confinement that a process inside cannot drop. Inside the sandbox the scratch directory, the build directory, and the agent's own state directory SHALL be writable; the agent's settings files, its always-loaded instruction files (Claude's `~/.claude/CLAUDE.md` and `~/.claude/rules`, Codex's `~/.codex/AGENTS.md`), and the harness rules SHALL be read-only, while folder trust and the agent's own session data stay writable; other repos and other Sessions' worktrees SHALL be read-only or hidden; and the broker socket SHALL be reachable. A direct edit of a repo file from inside the sandbox MUST fail and MUST leave the file unchanged. This MUST hold whether or not a native hook ran. `c3po ast patch`, `create`, `append`, `delete`, `move`, and `apply` inside the sandbox SHALL be requests to the broker, which SHALL run each in the Session's worktree outside the sandbox, SHALL refuse a path outside that worktree, and SHALL record each request as a Step with its Checks. When a request writes, the broker SHALL record each file it names with its new hash, and with the empty hash for a file it removed.
 
 #### Scenario: sed on a repo file fails
 
@@ -63,6 +63,13 @@ The broker SHALL run outside the sandbox and SHALL be the only writer of a Sessi
 - **WHEN** it runs `sed -i` on a file in its Session's worktree
 - **THEN** the command MUST fail
 - **AND** the file MUST be unchanged
+
+#### Scenario: An always-loaded instruction file is read-only
+
+- **GIVEN** a Claude agent running inside a sandbox
+- **WHEN** it writes `~/.claude/CLAUDE.md`
+- **THEN** the write MUST fail and the file MUST be unchanged
+- **AND** a write of another file in `~/.claude` SHALL succeed
 
 #### Scenario: A spawned process stays confined
 
@@ -93,7 +100,7 @@ The broker SHALL run outside the sandbox and SHALL be the only writer of a Sessi
 
 ### Requirement: Escape sockets are not visible inside a sandbox
 
-The tmux socket, the systemd user bus, D-Bus, the Docker socket, the SSH agent, and the Wayland socket MUST NOT be visible inside a sandbox. A tmux window for a child Session SHALL be opened by the broker from outside the sandbox.
+The tmux socket, the systemd user bus, D-Bus, the Docker socket, the SSH agent, and the Wayland socket MUST NOT be visible inside a sandbox. Nor MUST `~/.aws`, `~/.netrc`, `~/.config/chromium`, `~/.config/google-chrome`, `~/.mozilla`, or c3po's sqlite file `$XDG_RUNTIME_DIR/c3po/c3po.sqlite` with its `-wal` and `-shm` files be readable inside a sandbox. They are hidden from the sandbox only: the broker's git and gh still run with the operator's environment. A tmux window for a child Session SHALL be opened by the broker from outside the sandbox.
 
 #### Scenario: tmux cannot run a command as the operator
 
@@ -101,6 +108,12 @@ The tmux socket, the systemd user bus, D-Bus, the Docker socket, the SSH agent, 
 - **WHEN** it runs `tmux new-window '<command>'`
 - **THEN** the command MUST fail
 - **AND** no window SHALL open
+
+#### Scenario: Cloud and netrc credentials are out of reach
+
+- **GIVEN** `~/.aws/credentials` and `~/.netrc` exist
+- **WHEN** an agent inside a sandbox tries to read them
+- **THEN** the reads MUST fail
 
 #### Scenario: The SSH agent is out of reach
 
@@ -110,7 +123,7 @@ The tmux socket, the systemd user bus, D-Bus, the Docker socket, the SSH agent, 
 
 ### Requirement: Tesseract desktop commands are broker requests
 
-Inside a Session, `tesseract set`, `register`, `unregister`, `list desktop`, `apply desktop`, `snapshot desktop`, and `restore desktop` SHALL be requests to the broker. Each Session SHALL have a `tesseract` shim first on its agent's PATH, in a directory the agent cannot write, so the agent types the same `tesseract` command. `list desktop` only prints: the broker SHALL run it at once outside the sandbox with the operator's environment, including HOME, XDG_RUNTIME_DIR, and the SSH agent, in the operator's home, and SHALL return its output and exit status. `set`, `register`, `unregister`, `apply desktop`, `snapshot desktop`, and `restore desktop` can write the live files under the operator's `~/.config/hypr` or the desktop record, and `register bind` can store a command line that `apply desktop` renders, so the broker MUST NOT run them from a Session. It SHALL record the exact argv as the one pending deployment in the Session's deploy directory, beside the worktree and unwritable by the sandbox, replacing any earlier pending argv, and SHALL print `staged tesseract <args>; operator applies with: c3po harness tesseract apply --session <id>`. The live Hypr files and the desktop record SHALL stay unchanged. Outside every Session, `c3po harness tesseract apply --session <id>` SHALL copy `~/.config/hypr` into the deploy directory when that copy is absent, then run the staged argv with the operator's environment in the operator's home, never a directory a request named, and return its exit status; a run that exits 0 consumes the stage. Nothing staged MUST be refused. The broker SHALL record each request, stage, and apply as a run Step and MUST refuse, and record as refused, any other tesseract command. Any other tesseract command SHALL run inside the sandbox. A desktop command with no broker MUST be refused without running tesseract. `~/.config/hypr`, the runtime directory, `.ssh`, and the SSH agent MUST stay unwritable or hidden inside the sandbox.
+Inside a Session, `tesseract set`, `register`, `unregister`, `list desktop`, `apply desktop`, `snapshot desktop`, and `restore desktop` SHALL be requests to the broker. These are the defaults of the harness config's `[tesseract]` table: `run` names the commands the broker runs at once and MAY hold only `list desktop`, and `stage` names the commands it stages and MUST NOT hold a `list` command; with the file or the keys absent the split is as written here. No config SHALL make `list desktop` a staged writer or make any other command run at once from a Session. Each Session SHALL have a `tesseract` shim first on its agent's PATH, in a directory the agent cannot write, so the agent types the same `tesseract` command. `list desktop` only prints: the broker SHALL run it at once outside the sandbox with the operator's environment, including HOME, XDG_RUNTIME_DIR, and the SSH agent, in the operator's home, and SHALL return its output and exit status. `set`, `register`, `unregister`, `apply desktop`, `snapshot desktop`, and `restore desktop` can write the live files under the operator's `~/.config/hypr` or the desktop record, and `register bind` can store a command line that `apply desktop` renders, so the broker MUST NOT run them from a Session. It SHALL record the exact argv as the one pending deployment in the Session's deploy directory, beside the worktree and unwritable by the sandbox, replacing any earlier pending argv, and SHALL print `staged tesseract <args>, sha256 <hex>; operator applies with: c3po harness tesseract apply --session <id> --expect-hash <hex>`, where `<hex>` is the SHA-256 of the staged argv file. The live Hypr files and the desktop record SHALL stay unchanged. Outside every Session, `c3po harness tesseract apply --session <id> --expect-hash <hex>` SHALL hash the staged argv file and MUST refuse, running nothing and leaving the stage pending, when the flag is missing, is not 64 lowercase hex digits, or differs from that hash; on a mismatch it SHALL print the current hash. When the hash matches it SHALL print the staged command, the argv joined with spaces, on stdout, copy `~/.config/hypr` into the deploy directory when that copy is absent, then run the staged argv with the operator's environment in the operator's home, never a directory a request named, and return its exit status; a run that exits 0 consumes the stage and a failed run stays staged. Nothing staged MUST be refused. Inside a Session the apply MUST be refused. The broker SHALL record each request, stage, and apply as a run Step and MUST refuse, and record as refused, any other tesseract command. Any other tesseract command SHALL run inside the sandbox. A desktop command with no broker MUST be refused without running tesseract. `~/.config/hypr`, the runtime directory, `.ssh`, and the SSH agent MUST stay unwritable or hidden inside the sandbox.
 
 #### Scenario: apply desktop is staged
 
@@ -118,18 +131,28 @@ Inside a Session, `tesseract set`, `register`, `unregister`, `list desktop`, `ap
 - **WHEN** it runs `tesseract apply desktop`
 - **THEN** the broker MUST NOT run tesseract
 - **AND** the Session's deploy directory SHALL hold the argv `apply desktop`
-- **AND** the command SHALL print `staged tesseract apply desktop; operator applies with: c3po harness tesseract apply --session <id>`
+- **AND** the command SHALL print `staged tesseract apply desktop, sha256 <hex>; operator applies with: c3po harness tesseract apply --session <id> --expect-hash <hex>`
 - **AND** the live Hypr files and the Session's worktree SHALL be unchanged
 - **AND** the broker SHALL record a run Step
 
 #### Scenario: The operator applies the staged command
 
 - **GIVEN** a Session that staged `tesseract apply desktop`
-- **WHEN** the operator runs `c3po harness tesseract apply --session <id>` outside every Session
-- **THEN** `~/.config/hypr` SHALL be copied into the deploy directory first
+- **WHEN** the operator runs `c3po harness tesseract apply --session <id> --expect-hash <hex>` outside every Session with the hash the stage printed
+- **THEN** the command SHALL print `apply desktop`
+- **AND** `~/.config/hypr` SHALL be copied into the deploy directory first
 - **AND** tesseract SHALL run `apply desktop` with the operator's HOME, XDG_RUNTIME_DIR, and SSH agent, in the operator's home
 - **AND** the operator SHALL get its output and exit status
 - **AND** the broker SHALL record a run Step
+
+#### Scenario: A command staged after the review is not run
+
+- **GIVEN** a Session that staged `tesseract set theme ember` and printed hash H1
+- **AND** the Session then staged `tesseract register bind <keys> <command>`
+- **WHEN** the operator runs `c3po harness tesseract apply --session <id> --expect-hash H1`
+- **THEN** tesseract MUST NOT run
+- **AND** the command MUST fail and print the current hash
+- **AND** the register command SHALL stay staged
 
 #### Scenario: list desktop runs at once
 
@@ -167,7 +190,7 @@ Inside a Session, `tesseract set`, `register`, `unregister`, `list desktop`, `ap
 
 ### Requirement: The broker stages the live launcher script
 
-Inside a Session, `c3po harness launcher` SHALL be a request to the broker. The broker SHALL read only `<session worktree>/.config/hypr/launch-chromium-devtools.sh`, which MUST be a regular file reached without a symlink, and MUST NOT write the live `$HOME/.config/hypr/launch-chromium-devtools.sh`. It SHALL write, in the Session's deploy directory, a sibling of the worktree with mode 0700 that the sandbox cannot write, the staged bytes, a unified diff against the current live file, and a backup of the current live file when it exists, and SHALL print `staged <pending-path>; operator applies with: c3po harness launcher apply --session <id>`. A request naming any other source or any argument, a missing source, or a source that is a symlink or not a regular file MUST be refused, recorded as a refused run Step, and MUST write nothing. A stage SHALL be recorded as a run Step. Outside a Session, `c3po harness launcher` with no subcommand MUST fail and say to run it inside one. `c3po harness launcher apply --session <id>` is the operator's: it SHALL take no file path, SHALL read only the bytes the broker staged for that Session, MUST be refused when nothing is staged, SHALL keep a backup of the live file, and SHALL write the stage onto `$HOME/.config/hypr/launch-chromium-devtools.sh`, creating the directory when it is missing, with mode 0755 even when the file already exists, and print the live path. The apply SHALL be recorded as a run Step on that Session. `~/.config/hypr` MUST stay unwritable inside the sandbox; the broker writes nothing live outside the worktree for a Session.
+Inside a Session, `c3po harness launcher` SHALL be a request to the broker. The launcher path is `.config/hypr/launch-chromium-devtools.sh`, or `[launcher] path` in the harness config, a clean relative path that MUST NOT be absolute or hold `..`; the agent MUST NOT be able to name it. Below, the paths are the default. The broker SHALL read only `<session worktree>/.config/hypr/launch-chromium-devtools.sh`, which MUST be a regular file reached without a symlink, and MUST NOT write the live `$HOME/.config/hypr/launch-chromium-devtools.sh`. It SHALL write, in the Session's deploy directory, a sibling of the worktree with mode 0700 that the sandbox cannot write, the staged bytes, a unified diff against the current live file, and a backup of the current live file when it exists, and SHALL print `staged <pending-path>, sha256 <hex>; operator applies with: c3po harness launcher apply --session <id> --expect-hash <hex>`, where `<hex>` is the SHA-256 of the staged bytes. A request naming any other source or any argument, a missing source, or a source that is a symlink or not a regular file MUST be refused, recorded as a refused run Step, and MUST write nothing. A stage SHALL be recorded as a run Step. Outside a Session, `c3po harness launcher` with no subcommand MUST fail and say to run it inside one. `c3po harness launcher apply --session <id> --expect-hash <hex>` is the operator's: it SHALL take no file path, SHALL read only the bytes the broker staged for that Session, MUST be refused when nothing is staged, and MUST be refused, writing nothing and leaving the stage pending, when the flag is missing, is not 64 lowercase hex digits, or differs from the SHA-256 of the staged bytes, printing the current hash on a mismatch. It MUST be refused inside a Session. When the hash matches it SHALL keep a backup of the live file, and SHALL write the stage onto `$HOME/.config/hypr/launch-chromium-devtools.sh`, creating the directory when it is missing, with mode 0755 even when the file already exists, and print the live path. The apply SHALL be recorded as a run Step on that Session. `~/.config/hypr` MUST stay unwritable inside the sandbox; the broker writes nothing live outside the worktree for a Session.
 
 #### Scenario: The Session's script is staged and the live file is unchanged
 
@@ -175,16 +198,32 @@ Inside a Session, `c3po harness launcher` SHALL be a request to the broker. The 
 - **WHEN** it runs `c3po harness launcher`
 - **THEN** the deploy directory SHALL hold the worktree file's bytes, a diff against the live file, and a backup of the live file
 - **AND** `$HOME/.config/hypr/launch-chromium-devtools.sh` SHALL be unchanged
-- **AND** the command SHALL print `staged <pending-path>; operator applies with: c3po harness launcher apply --session <id>`
+- **AND** the command SHALL print `staged <pending-path>, sha256 <hex>; operator applies with: c3po harness launcher apply --session <id> --expect-hash <hex>`
 - **AND** the broker SHALL record a run Step
 
 #### Scenario: The operator applies the stage
 
 - **GIVEN** a Session that staged the launcher script
-- **WHEN** the operator runs `c3po harness launcher apply --session <id>` outside every Session
+- **WHEN** the operator runs `c3po harness launcher apply --session <id> --expect-hash <hex>` outside every Session with the hash the stage printed
 - **THEN** `$HOME/.config/hypr/launch-chromium-devtools.sh` SHALL hold the staged bytes with mode 0755
 - **AND** the command SHALL print that path
 - **AND** the broker SHALL record a run Step
+
+#### Scenario: Bytes staged after the review are not applied
+
+- **GIVEN** a Session that staged the launcher script and printed hash H1
+- **AND** the Session staged different bytes afterwards
+- **WHEN** the operator runs `c3po harness launcher apply --session <id> --expect-hash H1`
+- **THEN** the live file MUST be unchanged
+- **AND** the command MUST fail and print the current hash
+- **AND** the second stage SHALL stay pending
+
+#### Scenario: The launcher path comes from the config
+
+- **GIVEN** `[launcher] path` names another relative path
+- **WHEN** a Session runs `c3po harness launcher`
+- **THEN** the broker SHALL stage that path from the worktree and no other
+- **AND** the apply SHALL write that path under the home
 
 #### Scenario: A direct write of the live script still fails
 
@@ -203,7 +242,7 @@ Inside a Session, `c3po harness launcher` SHALL be a request to the broker. The 
 #### Scenario: Nothing staged, nothing applied
 
 - **GIVEN** a Session that staged nothing
-- **WHEN** the operator runs `c3po harness launcher apply --session <id>`
+- **WHEN** the operator runs `c3po harness launcher apply --session <id> --expect-hash <hex>`
 - **THEN** the command MUST fail
 - **AND** the live file MUST NOT be created
 
@@ -244,7 +283,7 @@ When the agent exits, the broker SHALL compare the hash of each file in the Sess
 
 ### Requirement: Child sessions are created by the broker
 
-A child Session SHALL be created by the broker, not by a process inside the sandbox. Inside a sandbox the shim SHALL detect that it runs in a Session and SHALL ask the broker for a child Session. The child SHALL have `parent_id` set to the requesting Session and SHALL have the same Task as its parent. Its writable paths and leases SHALL fall inside its parent's, and the broker MUST refuse a child that would be wider. Limits on depth, fan-out, and budget SHALL exist, and the broker MUST refuse a spawn past them. The spawn SHALL be a recorded Step. When a child closes, the broker SHALL reconcile it and run its checks and SHALL give that result to the parent alongside the child's own summary. Merging a child's branch into its parent's worktree SHALL be a Step through the broker, verified on the merged result.
+A child Session SHALL be created by the broker, not by a process inside the sandbox. Inside a sandbox the shim SHALL detect that it runs in a Session and SHALL ask the broker for a child Session. The child SHALL have `parent_id` set to the requesting Session and SHALL have the same Task as its parent. Its writable paths and leases SHALL fall inside its parent's, and the broker MUST refuse a child that would be wider. Limits on depth, fan-out, and budget SHALL be the three numbers the operator sets under `[spawn]` in the harness config; none is built in, a missing `[spawn]` or a zero limit MUST refuse every spawn, and the broker MUST refuse a spawn past them. The spawn SHALL be a recorded Step. When a child closes, the broker SHALL reconcile it and run its checks and SHALL give that result to the parent alongside the child's own summary. Merging a child's branch into its parent's worktree SHALL be a Step through the broker, verified on the merged result.
 
 #### Scenario: A worker inherits its parent's task
 
@@ -271,6 +310,7 @@ A child Session SHALL be created by the broker, not by a process inside the sand
 - **WHEN** the broker merges them into the parent's worktree
 - **THEN** the merge SHALL be a Step
 - **AND** its checks SHALL run on the merged result
+- **AND** a merge whose checks pass SHALL have the lever `verified`, and a merge whose checks fail SHALL be reversed and have the lever `reversible`
 
 ### Requirement: A Session on another repo is opened by the broker
 
@@ -529,7 +569,7 @@ Inside a sandbox the skills directory SHALL be read-only. A skill write requeste
 
 ### Requirement: gh runs through the broker
 
-Inside a Session the `gh` on PATH SHALL be a shim that asks the broker with `c3po harness gh <args...>`. The broker SHALL run the real `gh` outside the sandbox, with the operator's environment, so the keyring login is visible and the session marker variables are not, and always in the Session's worktree; it MUST ignore the directory a request names. The broker MUST NOT place `GH_TOKEN` in the session. `~/.config/gh` SHALL be hidden from the sandbox. The broker SHALL run `gh` only for these shapes: `run list` with an optional `--limit N`, `run view <run-id>` where the run id is all digits, `pr list` with an optional `--limit N`, `pr view`, `pr checks`, and `pr diff` each with an optional all-digit number, and `pr status`. An argument MUST NOT hold `!`, `$`, a backquote, `;`, `|`, `&`, `<`, `>`, or a newline, and an argument MUST NOT start with `-` except `--limit` followed by a positive integer. Any other command MUST be refused without running `gh`, among them `alias`, `gist`, `repo`, `ssh-key`, `api`, `auth token`, `auth login`, `auth logout`, `auth refresh`, `auth switch`, and `-t` or `--show-token`, and so MUST a request made from a directory outside the worktree. Each request SHALL be a run Step. Outside a Session, `c3po harness gh` SHALL exec the real `gh`.
+Inside a Session the `gh` on PATH SHALL be a shim that asks the broker with `c3po harness gh <args...>`. The broker SHALL run the real `gh` outside the sandbox, with the operator's environment, so the keyring login is visible and the session marker variables are not, and always in the Session's worktree; it MUST ignore the directory a request names. The broker MUST NOT place `GH_TOKEN` in the session. `~/.config/gh` SHALL be hidden from the sandbox. The broker SHALL run `gh` only for these shapes: `run list` with an optional `--limit N`, `run view <run-id>` where the run id is all digits, `pr list` with an optional `--limit N`, `pr view`, `pr checks`, and `pr diff` each with an optional all-digit number, and `pr status`. An argument MUST NOT hold `!`, `$`, a backquote, `;`, `|`, `&`, `<`, `>`, or a newline, and an argument MUST NOT start with `-` except `--limit` followed by a positive integer. The broker SHALL also run `gh pr create --title <text> --body <text>` or `gh pr create --fill`, either with an optional `--draft` and an optional `--base <branch>`, each flag once, only when `git rev-parse --abbrev-ref HEAD` in the worktree is the Session's own branch; a detached HEAD or any other branch MUST be refused. `--title` and `--body` SHALL each take the next argument, MUST NOT be empty or hold a newline, and MAY hold any other punctuation, since gh runs by exec and not a shell; `--title=<text>` MUST be refused. Every other pr create argument keeps the metacharacter ban, `--base` MUST pass the broker's branch-name check, and `--repo`, `-R`, `--head`, `--body-file`, `--web`, and any other flag MUST be refused. The broker MUST NOT pass `--head`, so gh uses the checked-out Session branch. `pr close`, `pr merge`, and `pr comment` MUST be refused. Any other command MUST be refused without running `gh`, among them `alias`, `gist`, `repo`, `ssh-key`, `api`, `auth token`, `auth login`, `auth logout`, `auth refresh`, `auth switch`, and `-t` or `--show-token`, and so MUST a request made from a directory outside the worktree. Each request SHALL be a run Step. Outside a Session, `c3po harness gh` SHALL exec the real `gh`.
 
 #### Scenario: A session lists workflow runs through the broker
 
@@ -560,6 +600,19 @@ Inside a Session the `gh` on PATH SHALL be a shim that asks the broker with `c3p
 
 - **WHEN** a Session runs `gh alias set x '!id'`, `gh gist create`, `gh repo delete`, or `gh ssh-key add`
 - **THEN** the broker MUST refuse the command
+- **AND** `gh` MUST NOT be executed
+
+#### Scenario: A pull request opens from the Session's branch
+
+- **GIVEN** a Session whose worktree is on its own branch
+- **WHEN** it runs `gh pr create --title <text> --body <text>`
+- **THEN** the broker SHALL run `gh` in the worktree with those arguments and no `--head`
+- **AND** its run Step SHALL have a Check `lever`, `passed`, `reversible`
+
+#### Scenario: A pull request off the Session's branch is refused
+
+- **WHEN** a Session runs `gh pr create` with `--repo` or `--head`, with a title holding a newline, or from a worktree on another branch or a detached HEAD
+- **THEN** the broker MUST refuse it
 - **AND** `gh` MUST NOT be executed
 
 #### Scenario: The saved gh login is not readable
@@ -593,12 +646,17 @@ Before an agent starts, the launcher SHALL ask Landlock what this kernel cannot 
 
 ### Requirement: Every broker operation names its lever
 
-An operation the broker executes for a Session SHALL name its lever: `verified`, when the broker checked the request against a fixed rule before it ran, or `reversible`, when nothing live was written or a backup was kept. An operation with no lever is not executed; it is staged for the operator. The executed Step SHALL carry a Check named `lever` with result `passed` and detail exactly `verified` or `reversible`: a gh allowlist run, a commit, and a merge are `verified`; a launcher or tesseract stage and a launcher or tesseract apply are `reversible`. A refused Step keeps its one refused Check. The store's Check results stay `allowed`, `refused`, `passed`, and `failed`, and Step outcomes stay `refused` and `executed`. A new broker operation that names neither lever MUST be staged rather than executed.
+An operation the broker executes for a Session SHALL name its lever: `verified`, when the broker checked the outcome or the effect is a fixed read-only command, or `reversible`, when it is a content-bearing change the broker did not judge and that can be undone. Matching a fixed rule before running is a refusal check and SHALL NOT by itself make an operation `verified`. An operation with no lever is not executed; it is staged for the operator. The executed Step SHALL carry a Check named `lever` with result `passed` and detail exactly `verified` or `reversible`: a merge whose checks passed on the merged result, a gh read on the allowlist, and `tesseract list desktop` are `verified`; a commit on the Session's branch, including nothing to commit, a merge whose checks failed and that was reversed, a launcher or tesseract stage, a launcher or tesseract apply that kept a backup, and `gh pr create` are `reversible`. A refused Step keeps its one refused Check. The store's Check results stay `allowed`, `refused`, `passed`, and `failed`, and Step outcomes stay `refused` and `executed`. A new broker operation that names neither lever MUST be staged rather than executed.
 
 #### Scenario: A gh run names its lever
 
 - **WHEN** a Session runs `gh run list` through the broker
 - **THEN** its run Step SHALL have a Check `lever`, `passed`, `verified`
+
+#### Scenario: A commit names its lever
+
+- **WHEN** a Session runs `c3po harness commit`, with changes or with nothing to commit
+- **THEN** its commit Step SHALL have a Check `lever`, `passed`, `reversible`
 
 #### Scenario: A stage names its lever
 
@@ -614,7 +672,7 @@ The broker's `c3po harness commit` and `c3po harness merge` SHALL run git with `
 - **GIVEN** a repository whose pre-commit hook exits 1
 - **WHEN** a Session runs `c3po harness commit`
 - **THEN** the commit SHALL land on the Session's branch
-- **AND** its Step SHALL have a Check `lever`, `passed`, `verified`
+- **AND** its Step SHALL have a Check `lever`, `passed`, `reversible`
 
 ### Requirement: The broker does not write the worktree's git pointer
 

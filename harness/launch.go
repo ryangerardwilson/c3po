@@ -267,12 +267,13 @@ start an agent inside the harness
   hidden, and c3po ast patch, create, append, delete, move, and apply go
   through the broker. tesseract list desktop runs in the broker; set,
   register, unregister, and apply, snapshot, and restore desktop are
-  staged for the operator's c3po harness tesseract apply --session <id>.
-  gh run list, run view, and pr list, view, checks, diff, and status run
-  in the broker with the operator's keyring; other gh is refused. c3po
-  harness launcher stages the worktree's
+  staged for the operator's c3po harness tesseract apply --session <id>
+  --expect-hash <sha256>, the hash the stage printed. gh run list, run
+  view, and pr list, view, checks, diff, and status run in the broker with
+  the operator's keyring, and so does pr create from the Session's own
+  branch; other gh is refused. c3po harness launcher stages the worktree's
   .config/hypr/launch-chromium-devtools.sh for the operator's c3po harness
-  launcher apply --session <id>. Before Grok starts,
+  launcher apply --session <id> --expect-hash <sha256>. Before Grok starts,
   the launcher records that worktree in ~/.grok/trusted_folders.toml.
   c3po grok --resume, -r, --continue, and -c reopen that Grok session's worktree.
   Credentials come from

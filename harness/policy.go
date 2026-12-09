@@ -41,8 +41,10 @@ func HostFromEnv() Host {
 
 // Hidden is every path a sandbox may not read or connect to: the 1Password
 // token and the 1Password CLI's state, the gh login, SSH and GnuPG keys and the git
-// signing key, and the tmux, systemd user bus, D-Bus, Docker, SSH agent,
-// and Wayland sockets.
+// signing key, AWS credentials, ~/.netrc, the Chromium, Chrome, and Firefox
+// profiles, c3po's sqlite file, and the tmux, systemd user bus, D-Bus,
+// Docker, SSH agent, and Wayland sockets. Only the sandbox loses them; the
+// broker's git and gh run with the operator's environment.
 func (h Host) Hidden() []string {
 	paths := []string{
 		filepath.Join(h.Home, ".ssh"),
@@ -50,6 +52,11 @@ func (h Host) Hidden() []string {
 		filepath.Join(h.Home, ".config", "op"),
 		filepath.Join(h.Home, ".config", "gh"),
 		filepath.Join(h.Home, ".config", "c3po", "pass"),
+		filepath.Join(h.Home, ".aws"),
+		filepath.Join(h.Home, ".netrc"),
+		filepath.Join(h.Home, ".config", "chromium"),
+		filepath.Join(h.Home, ".config", "google-chrome"),
+		filepath.Join(h.Home, ".mozilla"),
 		filepath.Join(h.TmuxTmpDir, fmt.Sprintf("tmux-%d", h.UID)),
 		"/run/docker.sock",
 		"/run/dbus/system_bus_socket",
@@ -66,6 +73,8 @@ func (h Host) Hidden() []string {
 		for _, name := range []string{"bus", "docker.sock", "gnupg", "keyring", "gcr", "ssh-agent", "systemd", "tmux-" + fmt.Sprint(h.UID)} {
 			paths = append(paths, filepath.Join(h.RuntimeDir, name))
 		}
+		db := filepath.Join(h.RuntimeDir, "c3po", "c3po.sqlite")
+		paths = append(paths, db, db+"-wal", db+"-shm")
 		wayland, _ := filepath.Glob(filepath.Join(h.RuntimeDir, "wayland-*"))
 		paths = append(paths, wayland...)
 	}

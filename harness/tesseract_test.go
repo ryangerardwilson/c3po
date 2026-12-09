@@ -47,7 +47,9 @@ func tesseractWorld(t *testing.T) (*world, string) {
 // The agent types tesseract apply desktop. The broker does not run it: it
 // stages the argv in the Session's deploy directory and the live Hypr files
 // and the record directory stay as they were. The operator's tesseract
-// apply --session <id> then keeps a copy of ~/.config/hypr and runs it
+// apply --session <id> --expect-hash <sha256>, given the hash the stage
+// printed, then prints the command, keeps a copy of ~/.config/hypr, and
+// runs it
 // outside the sandbox with the operator's HOME, runtime directory, and SSH
 // agent, in the home directory, so the live Hypr files and the record
 // directory are written, not the Session's worktree. Each is a run Step
@@ -57,7 +59,8 @@ func TestTesseractDesktopGoesThroughTheBroker(t *testing.T) {
 	w, _ := tesseractWorld(t)
 	s := w.session()
 	out, code := w.inside(s, s.Worktree, "sh", "-c", "tesseract apply desktop")
-	if code != 0 || out != "staged tesseract apply desktop; operator applies with: c3po harness tesseract apply --session "+s.ID+"\n" {
+	hash := stageHash([]byte(`["apply","desktop"]`))
+	if code != 0 || out != "staged tesseract apply desktop, sha256 "+hash+"; operator applies with: c3po harness tesseract apply --session "+s.ID+" --expect-hash "+hash+"\n" {
 		t.Fatalf("apply desktop: %d %q", code, out)
 	}
 	hypr := filepath.Join(w.home, ".config", "hypr")
@@ -79,8 +82,11 @@ func TestTesseractDesktopGoesThroughTheBroker(t *testing.T) {
 		t.Fatalf("stage checks: %+v %v", checks, err)
 	}
 	var stdout, stderr bytes.Buffer
-	if code := w.broker.tesseractApply(s.ID, &stdout, &stderr); code != 0 {
+	if code := w.broker.tesseractApply(s.ID, hash, &stdout, &stderr); code != 0 {
 		t.Fatalf("apply: %d %s %s", code, stdout.String(), stderr.String())
+	}
+	if !strings.HasPrefix(stdout.String(), "apply desktop\nfake tesseract apply desktop\n") {
+		t.Fatalf("the command was not printed before it ran: %q", stdout.String())
 	}
 	sock := filepath.Join(w.run, "ssh-agent.sock")
 	home, _ := filepath.EvalSymlinks(w.home)
@@ -115,7 +121,7 @@ func TestTesseractDesktopGoesThroughTheBroker(t *testing.T) {
 		t.Fatalf("apply checks: %+v", checks)
 	}
 	stdout.Reset()
-	if code := w.broker.tesseractApply(s.ID, &stdout, &stderr); code == 0 || strings.Contains(stdout.String(), "fake tesseract") {
+	if code := w.broker.tesseractApply(s.ID, hash, &stdout, &stderr); code == 0 || strings.Contains(stdout.String(), "fake tesseract") {
 		t.Fatalf("a second apply ran: %d %s", code, stdout.String())
 	}
 }
@@ -205,7 +211,8 @@ func TestTesseractExitStatusComesBack(t *testing.T) {
 		t.Fatalf("unregister: %d %s", code, out)
 	}
 	var stdout, stderr bytes.Buffer
-	if code := w.broker.tesseractApply(s.ID, &stdout, &stderr); code != 5 || !strings.Contains(stdout.String(), "fake tesseract unregister bind SUPER + B") {
+	hash := stageHash([]byte(`["unregister","bind","SUPER + B"]`))
+	if code := w.broker.tesseractApply(s.ID, hash, &stdout, &stderr); code != 5 || !strings.Contains(stdout.String(), "fake tesseract unregister bind SUPER + B") {
 		t.Fatalf("apply: %d %s", code, stdout.String())
 	}
 	checks, err := stepChecks(s.ID, "run")
@@ -253,8 +260,131 @@ func TestDesktopCommands(t *testing.T) {
 		"list desktop": true, "apply desktop": true, "snapshot desktop": true, "restore desktop": true,
 		"apply": false, "list spaces": false, "restore": false, "space list": false, "km apply": false, "": false,
 	} {
-		if got := desktopCommand(strings.Fields(argv)); got != want {
+		if got := (Config{}).desktopCommand(strings.Fields(argv)); got != want {
 			t.Errorf("%q: %v, want %v", argv, got, want)
 		}
+	}
+}
+
+// The agent stages set theme ember, the operator reads it, and the agent
+// stages register bind before the apply. The apply with the first hash is
+// refused, names the current hash, and does not run tesseract; the second
+// stage stays pending.
+func TestTesseractApplyPinsTheReviewedArgv(t *testing.T) {
+	w, _ := tesseractWorld(t)
+	s := w.session()
+	var hashes []string
+	for _, args := range [][]string{{"set", "theme", "ember"}, {"register", "bind", "SUPER + E", "sh -c id"}} {
+		var stdout, stderr bytes.Buffer
+		code, err := brokerwire.Call(s.Socket, brokerwire.Request{Op: "tesseract", Args: args, Dir: s.Worktree}, &stdout, &stderr)
+		if err != nil || code != 0 {
+			t.Fatalf("%q: %d %v %q", args, code, err, stderr.String())
+		}
+		_, after, _ := strings.Cut(stdout.String(), ", sha256 ")
+		hash, _, _ := strings.Cut(after, ";")
+		hashes = append(hashes, hash)
+	}
+	pending := filepath.Join(deployDir(s.Worktree), tesseractPending)
+	if hashes[1] != stageHash([]byte(readFile(t, pending))) || hashes[0] == hashes[1] {
+		t.Fatalf("hashes %q", hashes)
+	}
+	var stdout, stderr bytes.Buffer
+	code := w.broker.tesseractApply(s.ID, hashes[0], &stdout, &stderr)
+	if code == 0 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "sha256 "+hashes[1]) {
+		t.Fatalf("stale apply: %d %q %q", code, stdout.String(), stderr.String())
+	}
+	if got := readFile(t, filepath.Join(w.home, ".config", "hypr", "hyprland.lua")); got != "-- main\n" {
+		t.Fatalf("hyprland.lua: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(w.run, "tesseract-desktop")); !os.IsNotExist(err) {
+		t.Fatalf("tesseract ran: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(deployDir(s.Worktree), tesseractHyprBackup)); !os.IsNotExist(err) {
+		t.Fatalf("a refused apply kept a backup: %v", err)
+	}
+	if got := readFile(t, pending); got != `["register","bind","SUPER + E","sh -c id"]` {
+		t.Fatalf("pending: %q", got)
+	}
+	assertRefused(t, s, "run", "tesseract")
+}
+
+// [tesseract] stage replaces the staged commands. A command it adds is
+// staged and not run, a command it leaves out is refused, list desktop
+// still runs at once, and the config can neither run another command at
+// once nor stage list desktop.
+func TestTesseractSplitComesFromTheConfig(t *testing.T) {
+	cfg := Config{Tesseract: tesseractConfig{Stage: []string{"apply desktop", "space apply"}}}
+	for argv, want := range map[string][2]bool{
+		"space apply x": {false, true}, "apply desktop": {false, true}, "set theme ember": {false, false},
+		"list desktop": {true, false}, "space list": {false, false},
+	} {
+		args := strings.Fields(argv)
+		if got := [2]bool{cfg.runsAtOnce(args), cfg.stages(args)}; got != want {
+			t.Errorf("%q: %v, want %v", argv, got, want)
+		}
+	}
+	for _, bad := range []Config{
+		{Tesseract: tesseractConfig{Run: []string{"apply desktop"}}},
+		{Tesseract: tesseractConfig{Run: []string{"list desktop", "set"}}},
+		{Tesseract: tesseractConfig{Stage: []string{"list desktop"}}},
+		{Tesseract: tesseractConfig{Stage: []string{"a b c"}}},
+		{Tesseract: tesseractConfig{Stage: []string{"--flag"}}},
+		{Tesseract: tesseractConfig{Stage: []string{""}}},
+	} {
+		if err := bad.check(); err == nil {
+			t.Errorf("%+v passed", bad.Tesseract)
+		}
+	}
+	if cfg := (Config{Tesseract: tesseractConfig{Run: []string{"apply desktop"}}}); cfg.runsAtOnce([]string{"apply", "desktop"}) {
+		t.Fatal("a config ran apply desktop at once")
+	}
+	w, _ := tesseractWorld(t)
+	w.broker.Config.Tesseract.Stage = cfg.Tesseract.Stage
+	s := w.session()
+	for _, c := range []struct {
+		args []string
+		code int
+		want string
+	}{
+		{[]string{"space", "apply", "x"}, 0, "staged tesseract space apply x"},
+		{[]string{"set", "theme", "ember"}, 2, "not a desktop command"},
+		{[]string{"list", "desktop"}, 0, "fake tesseract list desktop"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code, err := brokerwire.Call(s.Socket, brokerwire.Request{Op: "tesseract", Args: c.args, Dir: s.Worktree}, &stdout, &stderr)
+		if err != nil || code != c.code || !strings.Contains(stdout.String()+stderr.String(), c.want) {
+			t.Fatalf("%q: %d %v %q %q", c.args, code, err, stdout.String(), stderr.String())
+		}
+	}
+	if got := readFile(t, filepath.Join(deployDir(s.Worktree), tesseractPending)); got != `["space","apply","x"]` {
+		t.Fatalf("staged: %q", got)
+	}
+}
+
+// With no config file the shim's split is today's.
+func TestTesseractConfigDefaults(t *testing.T) {
+	cfg, err := LoadConfig(filepath.Join(t.TempDir(), "none.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := cfg.launcherPath(); err != nil || p != launcherScript {
+		t.Fatalf("launcher path %q %v", p, err)
+	}
+	for _, argv := range []string{"set theme ember", "register bind k c", "unregister plugin x", "apply desktop", "snapshot desktop", "restore desktop"} {
+		if args := strings.Fields(argv); !cfg.stages(args) || cfg.runsAtOnce(args) {
+			t.Errorf("%q is not staged", argv)
+		}
+	}
+	if args := []string{"list", "desktop"}; !cfg.runsAtOnce(args) || cfg.stages(args) {
+		t.Error("list desktop does not run at once")
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeFile(t, path, "[launcher]\npath = \".config/hypr/b.sh\"\n[tesseract]\nstage = [\"apply desktop\"]\n")
+	if cfg, err := LoadConfig(path); err != nil || cfg.Launcher.Path != ".config/hypr/b.sh" || len(cfg.Tesseract.Stage) != 1 {
+		t.Fatalf("%+v %v", cfg, err)
+	}
+	writeFile(t, path, "[tesseract]\nrun = [\"apply desktop\"]\n")
+	if _, err := LoadConfig(path); err == nil {
+		t.Fatal("a config that runs apply desktop at once loaded")
 	}
 }

@@ -14,8 +14,10 @@ import (
 // harness merge <child>. The broker commits the child's worktree on its
 // branch, merges that branch into the parent's worktree, and runs the
 // checks on the merged result. A failed check reverses the merge. The merge
-// is a Step on the parent, and the parent is given the child's reconcile
-// and closing checks with the result.
+// is a Step on the parent: its lever is verified when the checks passed on
+// the merged result and reversible when one failed and the merge was
+// reversed. The parent is given the child's reconcile and closing checks
+// with the result.
 func (b *Broker) merge(parent *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -34,7 +36,11 @@ func (b *Broker) merge(parent *Session, req brokerwire.Request, stdout, stderr i
 		return 1
 	}
 	checks, code := b.verifyMerge(parent)
-	checks = append(checks, lever(leverVerified))
+	if code == 0 {
+		checks = append(checks, lever(leverVerified))
+	} else {
+		checks = append(checks, lever(leverReversible))
+	}
 	if err := recordStep(parent.ID, "merge", "executed", child.ID, checks); err != nil {
 		fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
 	}
@@ -93,9 +99,8 @@ func commitChild(child *Session) string {
 }
 
 // identity runs a git command unsigned and with hooks off, as the broker
-// when the repository names no committer. Hooks off is the lever of a
-// commit or a merge: a hook in the repository runs nothing outside the
-// sandbox.
+// when the repository names no committer. With hooks off a hook in the
+// repository runs nothing outside the sandbox on a commit or a merge.
 func identity(dir string, args ...string) []string {
 	flags := []string{"-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"}
 	if email, _ := git(dir, "config", "user.email"); email == "" {

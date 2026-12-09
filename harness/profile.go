@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -19,8 +20,9 @@ type Profile struct {
 	Binary string
 	// State is the agent's own state: writable inside the sandbox.
 	State []string
-	// Locked are settings files and skills inside State that stay
-	// read-only inside the sandbox.
+	// Locked are settings files, skills, and the always-loaded
+	// instruction files inside State that stay read-only inside the
+	// sandbox, so a session cannot rewrite what the next one loads.
 	Locked []string
 	// Credentials are the environment variables the launcher fills from
 	// the agent's vault through nebula crypt load. No other variable from
@@ -46,7 +48,7 @@ func Profiles() map[string]Profile {
 		"claude": {
 			Name: "claude", Binary: "claude",
 			State:       []string{"~/.claude", "~/.claude.json"},
-			Locked:      []string{"~/.claude/settings.json", "~/.claude/keybindings.json", "~/.claude/skills", "~/.claude/plugins"},
+			Locked:      []string{"~/.claude/settings.json", "~/.claude/keybindings.json", "~/.claude/skills", "~/.claude/plugins", "~/.claude/CLAUDE.md", "~/.claude/rules"},
 			Credentials: []string{"ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"},
 			Endpoints:   []string{"https://api.anthropic.com"},
 			Resume:      "claude --resume <session-id>",
@@ -55,7 +57,7 @@ func Profiles() map[string]Profile {
 		"codex": {
 			Name: "codex", Binary: "codex",
 			State:       []string{"~/.codex"},
-			Locked:      []string{"~/.codex/config.toml", "~/.codex/skills", "~/.codex/plugins"},
+			Locked:      []string{"~/.codex/config.toml", "~/.codex/skills", "~/.codex/plugins", "~/.codex/AGENTS.md"},
 			Credentials: []string{"OPENAI_API_KEY", "CODEX_API_KEY"},
 			Endpoints:   []string{"https://api.openai.com"},
 			Resume:      "codex resume <thread_id>",
@@ -101,6 +103,121 @@ type Config struct {
 	// Tasks are the repos a Session may ask the broker to open a Session
 	// on, and the agents it may run there.
 	Tasks []taskConfig `toml:"task"`
+	// Launcher is the one live file c3po harness launcher stages.
+	Launcher launcherConfig `toml:"launcher"`
+	// Tesseract splits the tesseract desktop commands a Session may ask
+	// for into those the broker runs at once and those it stages.
+	Tesseract tesseractConfig `toml:"tesseract"`
+}
+
+// launcherConfig is the [launcher] table. Path is relative both to a
+// Session's worktree, the source, and to the operator's home, the live
+// file. Default launcherScript. The agent never names it.
+type launcherConfig struct {
+	Path string `toml:"path"`
+}
+
+// tesseractConfig is the [tesseract] table. Each entry is the leading words
+// of a desktop command. Run may hold only list desktop, the one command
+// that only prints; Stage may not hold it. Defaults tesseractRun and
+// tesseractStage.
+type tesseractConfig struct {
+	Run   []string `toml:"run"`
+	Stage []string `toml:"stage"`
+}
+
+// The desktop commands as they are when the config names none.
+var (
+	tesseractRun   = []string{"list desktop"}
+	tesseractStage = []string{"set", "register", "unregister", "apply desktop", "snapshot desktop", "restore desktop"}
+)
+
+var desktopWordRE = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+// check refuses a [launcher] path that leaves the home or the worktree and
+// a [tesseract] split that would run anything but list desktop at once.
+func (c Config) check() error {
+	if _, err := c.launcherPath(); err != nil {
+		return err
+	}
+	for _, e := range c.Tesseract.Run {
+		if e != "list desktop" {
+			return fmt.Errorf("[tesseract] run %q: only \"list desktop\" runs at once", e)
+		}
+	}
+	for _, e := range c.Tesseract.Stage {
+		words := strings.Fields(e)
+		if len(words) == 0 || len(words) > 2 || strings.Join(words, " ") != e {
+			return fmt.Errorf("[tesseract] stage %q is not one or two words", e)
+		}
+		for _, w := range words {
+			if !desktopWordRE.MatchString(w) {
+				return fmt.Errorf("[tesseract] stage %q is not one or two words", e)
+			}
+		}
+		if words[0] == "list" {
+			return fmt.Errorf("[tesseract] stage %q: list only prints and runs at once", e)
+		}
+	}
+	return nil
+}
+
+// launcherPath is the launcher script's path relative to the worktree and
+// the home. It must be a local path: not absolute, no "..".
+func (c Config) launcherPath() (string, error) {
+	p := or(c.Launcher.Path, launcherScript)
+	if !filepath.IsLocal(p) || filepath.Clean(p) != p {
+		return "", fmt.Errorf("[launcher] path %q is not a clean path inside the home", p)
+	}
+	return p, nil
+}
+
+// runsAtOnce reports whether the broker runs argv at once: list desktop,
+// when [tesseract] run keeps it.
+func (c Config) runsAtOnce(argv []string) bool {
+	for _, e := range orList(c.Tesseract.Run, tesseractRun) {
+		if e == "list desktop" && desktopMatch(e, argv) {
+			return true
+		}
+	}
+	return false
+}
+
+// stages reports whether the broker stages argv for the operator. A list
+// command is never staged.
+func (c Config) stages(argv []string) bool {
+	if len(argv) > 0 && argv[0] == "list" {
+		return false
+	}
+	for _, e := range orList(c.Tesseract.Stage, tesseractStage) {
+		if desktopMatch(e, argv) {
+			return true
+		}
+	}
+	return false
+}
+
+// desktopCommand reports whether argv, the arguments after tesseract, is a
+// desktop command that needs the desktop record or the live Hypr files.
+// Inside a Session only these go to the broker, which runs one or stages
+// it.
+func (c Config) desktopCommand(argv []string) bool {
+	return c.runsAtOnce(argv) || c.stages(argv)
+}
+
+// desktopMatch reports whether argv has at least two words and begins
+// with the words of entry.
+func desktopMatch(entry string, argv []string) bool {
+	words := strings.Fields(entry)
+	if len(words) == 0 || len(argv) < 2 || len(argv) < len(words) {
+		return false
+	}
+	for i, w := range words {
+		if argv[i] != w {
+			return false
+		}
+	}
+	return true
 }
 
 // taskConfig is one [[task]] entry.
@@ -132,6 +249,9 @@ func LoadConfig(path string) (Config, error) {
 	_, err := toml.DecodeFile(path, &cfg)
 	if errors.Is(err, os.ErrNotExist) {
 		return Config{}, nil
+	}
+	if err == nil {
+		err = cfg.check()
 	}
 	if err != nil {
 		return Config{}, fmt.Errorf("%s: %w", path, err)

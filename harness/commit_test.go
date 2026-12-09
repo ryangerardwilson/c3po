@@ -41,6 +41,9 @@ func TestACommitLandsOnTheSessionsBranch(t *testing.T) {
 	if n, err := countWhere("harness_step", "session_id = "+q(s.ID)+" AND action = 'commit' AND outcome = 'executed'"); err != nil || n != 1 {
 		t.Fatalf("commit steps %d %v", n, err)
 	}
+	if checks, err := stepChecks(s.ID, "commit"); err != nil || len(checks) != 2 || checks[1] != lever(leverReversible) {
+		t.Fatalf("checks: %+v %v", checks, err)
+	}
 	closed, err := w.broker.close(s)
 	if err != nil || len(closed.Bypass) != 0 {
 		t.Fatalf("close %+v %v", closed, err)
@@ -60,6 +63,9 @@ func TestACleanCommitCreatesNoCommit(t *testing.T) {
 	}
 	if after, _ := git(s.Worktree, "rev-parse", "HEAD"); after != before {
 		t.Fatal("a clean commit made a commit")
+	}
+	if checks, err := stepChecks(s.ID, "commit"); err != nil || len(checks) != 2 || checks[1] != lever(leverReversible) {
+		t.Fatalf("nothing to commit checks: %+v %v", checks, err)
 	}
 	for _, args := range [][]string{{"a.txt"}, {"-m"}, {"-m", "x", "main"}, {"--repo", w.repo}} {
 		if out, code := w.inside(s, s.Worktree, append([]string{w.broker.Self, "harness", "commit"}, args...)...); code != 2 {
@@ -117,7 +123,8 @@ func TestATaskSessionCommitsItsOwnBranch(t *testing.T) {
 }
 
 // A pre-commit hook that fails does not stop c3po harness commit: the
-// broker commits with hooks off, and that is the Step's lever.
+// broker commits with hooks off. Nothing checked the commit's content and
+// it sits on the Session's branch, so the Step's lever is reversible.
 func TestACommitRunsNoHooks(t *testing.T) {
 	w := newWorld(t)
 	s := w.session()
@@ -136,7 +143,7 @@ func TestACommitRunsNoHooks(t *testing.T) {
 		t.Fatalf("subject %q %v", subject, err)
 	}
 	checks, err := stepChecks(s.ID, "commit")
-	if err != nil || len(checks) != 2 || checks[1] != lever(leverVerified) {
+	if err != nil || len(checks) != 2 || checks[1] != lever(leverReversible) {
 		t.Fatalf("checks: %+v %v", checks, err)
 	}
 }

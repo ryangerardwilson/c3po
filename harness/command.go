@@ -79,13 +79,15 @@ the launcher's broker, from inside a Session, and its setup outside
     agent there; a writable task holds that repo's writer lease (inside a
     Session)
   c3po harness merge <child-session>
-    merge a closed child's branch into this Session's worktree (inside a Session)
+    merge a closed child's branch into this Session's worktree and run the
+    checks on the merged result; a failed check reverses it (inside a Session)
   c3po harness commit [-m <message>]
     ask the broker to stage and commit this Session's own worktree, unsigned,
     with the message "Session <id>" or -m; a clean worktree is nothing to
     commit. It takes no path, repo, or branch, and does not merge, rebase,
     fetch, or push: the branch stays c3po/<id> for the operator to merge
-    (inside a Session)
+    (inside a Session). Its Step's lever is reversible: nothing checked the
+    content, and it sits on the Session's branch
   c3po harness fetch [--session <id>] <remote> <branch>
   c3po harness rebase [--session <id>] <upstream>
   c3po harness push [--session <id>] <remote> <branch>
@@ -105,35 +107,54 @@ the launcher's broker, from inside a Session, and its setup outside
   c3po harness tesseract <args...>
     what the tesseract shim in a Session runs. list desktop goes to the
     broker, which runs it outside the sandbox and only prints. set,
-    register, unregister, and apply, snapshot, or restore desktop go to
-    the broker, which does not run them: it stages the argv, replacing any
-    earlier stage, in the Session's deploy directory, and live Hypr stays
-    unchanged. Any other command runs tesseract here
-  c3po harness tesseract apply --session <id>
+    register, unregister, and apply, snapshot, or restore desktop ([tesseract]
+    stage in the harness config) go to the broker, which does not run them:
+    it stages the argv, replacing any earlier stage, in the Session's deploy
+    directory, prints its sha256, and live Hypr stays unchanged. Any other
+    command runs tesseract here
+  c3po harness tesseract apply --session <id> --expect-hash <sha256>
     the operator, outside every Session, runs the desktop command that
     Session staged, with the operator's environment in the home directory,
-    after keeping a copy of ~/.config/hypr in the deploy directory
+    after keeping a copy of ~/.config/hypr in the deploy directory. The
+    hash is the one the stage printed: when the staged argv's sha256
+    differs, nothing runs and the current hash is printed. It prints the
+    command before running it; a failed run stays staged
   c3po harness gh <args...>
     what the gh shim in a Session runs: the broker runs the real gh outside
     the sandbox, in this Session's worktree, with the operator's keyring,
     only for run list [--limit N], run view <run-id>, pr list [--limit N],
-    pr view, pr checks, or pr diff [<number>], and pr status. Any other
-    command or flag, a shell metacharacter, or a request from outside the
-    worktree is refused. Outside a Session this execs the real gh
+    pr view, pr checks, or pr diff [<number>], and pr status, each a read
+    whose lever is verified, and for pr create --title <text> --body <text>
+    or pr create --fill, each with optional --draft and --base <branch>,
+    only while the worktree's HEAD is this Session's branch, whose lever is
+    reversible. A title or body may hold any punctuation but no newline.
+    Any other command or flag (--repo, -R, --head, --body-file, --web among
+    them), a shell metacharacter, or a request from outside the worktree is
+    refused. Outside a Session this execs the real gh
   c3po harness launcher
     ask the broker to stage this Session's worktree file
-    .config/hypr/launch-chromium-devtools.sh for the live
-    ~/.config/hypr/launch-chromium-devtools.sh: the bytes, a diff, and a
-    backup of the live file go in the Session's deploy directory, and the
-    live file is unchanged (inside a Session)
-  c3po harness launcher apply --session <id>
+    .config/hypr/launch-chromium-devtools.sh, or [launcher] path in the
+    harness config, for the same path under the home: the bytes, a diff,
+    and a backup of the live file go in the Session's deploy directory, the
+    live file is unchanged, and the staged bytes' sha256 is printed (inside
+    a Session)
+  c3po harness launcher apply --session <id> --expect-hash <sha256>
     the operator, outside every Session, writes the bytes that Session
     staged onto the live launcher script, mode 0755, after keeping a backup,
-    and prints the live path
+    and prints the live path. The hash is the one the stage printed: when
+    the staged bytes' sha256 differs, nothing is written and the current
+    hash is printed
   c3po harness gaps
     print what this kernel's Landlock cannot enforce. When it names
     anything, c3po claude, codex, and grok refuse to start unless the
     operator passes --allow-kernel-gaps
+
+each executed Step names its lever: verified when the broker checked the
+outcome (a merge whose checks passed on the merged result) or ran a fixed
+read-only command (a gh read, tesseract list desktop); reversible for a
+content-bearing change it did not judge (a commit on the Session's branch,
+a stage, an apply that kept a backup, gh pr create, a merge reversed after
+a failed check)
 `
 
 // Run is c3po harness.

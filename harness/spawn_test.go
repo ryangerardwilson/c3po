@@ -152,7 +152,8 @@ func assertRefused(t *testing.T, s *Session, action, guard string) {
 
 // Task 5.3: two children whose branches each pass alone are merged into
 // the parent's worktree. The merge is a Step, its checks run on the merged
-// result, and a merge whose result fails is reversed.
+// result, and a merge whose result fails is reversed. The merge that passed
+// is verified; the one reversed is reversible.
 func TestAMergeIsVerifiedOnTheMergedResult(t *testing.T) {
 	needLandlock(t)
 	w := newWorld(t)
@@ -184,15 +185,18 @@ func TestAMergeIsVerifiedOnTheMergedResult(t *testing.T) {
 		t.Fatal("the failed merge was not reversed")
 	}
 	checks, _ := stepChecks(parent.ID, "merge")
-	reversed, levers := false, 0
+	reversed, verified, reversible := false, 0, 0
 	for _, c := range checks {
 		reversed = reversed || (c.Result == "failed" && c.Reversal != "")
-		if c == lever(leverVerified) {
-			levers++
+		switch c {
+		case lever(leverVerified):
+			verified++
+		case lever(leverReversible):
+			reversible++
 		}
 	}
-	if !reversed || levers != 2 {
-		t.Fatalf("no reversed check or levers %d: %+v", levers, checks)
+	if !reversed || verified != 1 || reversible != 1 || checks[len(checks)-1] != lever(leverReversible) {
+		t.Fatalf("reversed %v, verified %d, reversible %d: %+v", reversed, verified, reversible, checks)
 	}
 	closed, err := w.broker.close(parent)
 	if err != nil || len(closed.Bypass) != 0 {

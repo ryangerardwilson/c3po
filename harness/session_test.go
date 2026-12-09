@@ -179,6 +179,15 @@ func TestAgentProfiles(t *testing.T) {
 			t.Fatalf("%s profile incomplete: %+v", name, p)
 		}
 	}
+	for name, want := range map[string][]string{
+		"claude": {"~/.claude/settings.json", "~/.claude/keybindings.json", "~/.claude/skills", "~/.claude/plugins", "~/.claude/CLAUDE.md", "~/.claude/rules"},
+		"codex":  {"~/.codex/config.toml", "~/.codex/skills", "~/.codex/plugins", "~/.codex/AGENTS.md"},
+		"grok":   {"~/.grok/config.toml", "~/.grok/pager.toml", "~/.grok/skills", "~/.grok/installed-plugins"},
+	} {
+		if got := Profiles()[name].Locked; strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Fatalf("%s locked %q", name, got)
+		}
+	}
 	if len(Profiles()["claude"].Hooks) == 0 {
 		t.Fatal("claude names no native hook")
 	}

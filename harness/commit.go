@@ -31,7 +31,8 @@ func parseCommit(args []string, id string) (string, error) {
 // sandbox, since the index lock lives in the repo's shared git directory.
 // It does not merge, rebase, fetch, or push; the branch stays for the
 // operator to merge. A clean worktree is nothing to commit. The commit is a
-// Step on the Session.
+// Step on the Session whose lever is reversible: nothing checked its
+// content, and it sits on the Session's branch.
 func (b *Broker) commit(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
 	msg, err := parseCommit(req.Args, s.ID)
 	if err != nil {
@@ -45,7 +46,7 @@ func (b *Broker) commit(s *Session, req brokerwire.Request, stdout, stderr io.Wr
 	defer b.mu.Unlock()
 	status, err := git(s.Worktree, "status", "--porcelain")
 	if err == nil && status == "" {
-		if err := recordStep(s.ID, "commit", "executed", "nothing to commit", []Check{{Name: "worktree", Result: "allowed", Detail: s.Branch}, lever(leverVerified)}); err != nil {
+		if err := recordStep(s.ID, "commit", "executed", "nothing to commit", []Check{{Name: "worktree", Result: "allowed", Detail: s.Branch}, lever(leverReversible)}); err != nil {
 			fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
 		}
 		fmt.Fprintf(stdout, "nothing to commit in %s on branch %s\n", s.Worktree, s.Branch)
@@ -65,7 +66,7 @@ func (b *Broker) commit(s *Session, req brokerwire.Request, stdout, stderr io.Wr
 		return 1
 	}
 	head, _ := git(s.Worktree, "rev-parse", "HEAD")
-	if err := recordStep(s.ID, "commit", "executed", head, []Check{{Name: "worktree", Result: "allowed", Detail: s.Branch}, lever(leverVerified)}); err != nil {
+	if err := recordStep(s.ID, "commit", "executed", head, []Check{{Name: "worktree", Result: "allowed", Detail: s.Branch}, lever(leverReversible)}); err != nil {
 		fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
 	}
 	fmt.Fprintf(stdout, "committed %s on branch %s; it stays there for the operator to merge\n", head, s.Branch)

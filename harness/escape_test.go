@@ -155,6 +155,34 @@ func TestSettingsAndSkillsAreReadOnlyInside(t *testing.T) {
 	}
 }
 
+// ~/.claude/CLAUDE.md and ~/.claude/rules, which the next session loads,
+// are read-only inside a Claude sandbox; another file in ~/.claude is still
+// the agent's to write.
+func TestInstructionFilesAreReadOnlyInside(t *testing.T) {
+	needLandlock(t)
+	w := newWorld(t)
+	claudeMD := filepath.Join(w.home, ".claude", "CLAUDE.md")
+	rule := filepath.Join(w.home, ".claude", "rules", "style.md")
+	writeFile(t, claudeMD, "be careful\n")
+	writeFile(t, rule, "style\n")
+	s := w.session()
+	for _, p := range []string{claudeMD, rule, filepath.Join(w.home, ".claude", "rules", "new.md")} {
+		if out, code := w.inside(s, s.Worktree, "sh", "-c", "echo x >> "+p); code == 0 {
+			t.Fatalf("wrote %s inside: %s", p, out)
+		}
+	}
+	if out, code := w.inside(s, s.Worktree, "cat", claudeMD); code != 0 || out != "be careful\n" {
+		t.Fatalf("CLAUDE.md is not readable inside: %d %s", code, out)
+	}
+	if readFile(t, claudeMD) != "be careful\n" || readFile(t, rule) != "style\n" {
+		t.Fatal("an instruction file changed")
+	}
+	history := filepath.Join(w.home, ".claude", "history.jsonl")
+	if out, code := w.inside(s, s.Worktree, "sh", "-c", "echo x >> "+history); code != 0 || readFile(t, history) != "x\n" {
+		t.Fatalf("another file in ~/.claude is not writable: %s", out)
+	}
+}
+
 // The skills requirement: an agent inside a sandbox asking c3po to save a
 // skill is refused, and the skill is unchanged. Clearing C3PO_ACTOR does not
 // help: the checkout is read-only inside.

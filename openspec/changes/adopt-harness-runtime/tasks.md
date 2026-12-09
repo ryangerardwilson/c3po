@@ -33,7 +33,7 @@
 ## 5. Child sessions
 
 - [x] 5.1 The shim inside a Session asks the broker for a child; the child has `parent_id`, its parent's Task, and nothing wider than its parent
-- [ ] 5.2 Spawn limits on depth, fan-out, and budget (numbers open); the broker refuses past them
+- [x] 5.2 Spawn limits on depth, fan-out, and budget: the operator sets the three numbers under `[spawn]`, and nothing is built in; `overLimit` refuses when `[spawn]` is missing or a number is zero, and past depth, fan-out, or budget
 - [x] 5.3 Merge of a child branch is a Step verified on the merged result; the broker gives the parent the child's reconcile and check result
 - [x] 5.4 `c3po harness task --repo <path> [--base <rev>] [--read-only] <agent>` asks the broker for a top-level Session on a repo listed under `[[task]]`, with its own Task (`requested_by`), worktree, and socket; it counts toward the spawn limits, a writable task holds the repo's `job` writer Lease until it closes, a read-only one gets no broker write or merge, and it takes no `--writable` or `--lease`; Sessions get `claude`, `codex`, and `grok` shims first on PATH and cannot read other agents' state
 - [x] 5.5 `c3po harness commit [-m <message>]` asks the broker to stage and commit the Session's own worktree, unsigned, on its branch `c3po/<id>`, recorded as a commit Step; a clean worktree is nothing to commit; it takes no path, repo, or branch and does not merge, rebase, fetch, or push, so a task Session's branch stays for the operator to merge
@@ -41,6 +41,11 @@
 - [x] 5.7 A session's `gh` is a shim. The broker runs the real `gh` outside the sandbox with the operator's keyring, in the Session's worktree, only for `run list`, `run view <run-id>`, `pr list`, `pr view`, `pr checks`, `pr diff`, and `pr status`; every other command, flag, or shell metacharacter, the token and login commands among them, and a request from outside the worktree is refused before `gh` starts. `~/.config/gh` is hidden. `GH_TOKEN` is not injected
 - [x] 5.8 The broker's commit and merge run with `core.hooksPath=/dev/null`; a failing pre-commit hook does not stop `c3po harness commit`
 - [x] 5.9 Each executed gh, launcher stage and apply, tesseract stage and apply, commit, and merge Step carries a Check `lever` (`verified` or `reversible`); an operation with no lever is staged, not executed
+- [x] 5.10 `verified` means the broker checked the outcome or the effect is a fixed read-only command: a merge whose checks passed, a gh read, `tesseract list desktop`. A commit (nothing to commit included), a reversed merge, a stage, an apply with a backup, and `gh pr create` are `reversible`
+- [x] 5.11 `gh pr create --title <text> --body <text>` or `--fill`, with optional `--draft` and `--base <branch>`, runs in the worktree only when HEAD is the Session's branch; `--repo`, `-R`, `--head`, `--body-file`, `--web`, `--title=`, a newline or empty value, other flags, another branch, and a detached HEAD are refused before gh starts
+- [x] 5.12 Launcher and tesseract applies take `--expect-hash <sha256>` of the staged file, which the stage prints; a missing, malformed, or different hash writes nothing, runs nothing, prints the current hash, and leaves the stage pending; a tesseract apply prints the command before running it
+- [x] 5.13 `[launcher] path` and `[tesseract] run` and `stage` in the harness config, defaulting to today's path and split; `run` holds only `list desktop` and `stage` holds no `list` command
+- [x] 5.14 `~/.claude/CLAUDE.md`, `~/.claude/rules`, and `~/.codex/AGENTS.md` are locked; `~/.aws`, `~/.netrc`, the Chromium, Chrome, and Firefox profiles, and c3po's sqlite file are hidden from the sandbox
 
 ## 6. Leases
 
