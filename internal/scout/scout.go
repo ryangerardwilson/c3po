@@ -125,6 +125,9 @@ func c3po(args []string, stdout, stderr io.Writer) int {
 	if args[0] == "help" {
 		return helpArgs(args[1:], stdout, stderr)
 	}
+	if args[0] == "version" && len(args) > 1 {
+		return versionCommand(args[1:], stdout, stderr)
+	}
 	if isVersion(args[0]) {
 		fmt.Fprintln(stdout, "c3po "+version.String())
 		return 0
@@ -146,6 +149,51 @@ func runApp(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	return run(args[1:], stdout, stderr)
+}
+
+const versionUsage = "usage: c3po version [bump patch|minor|major [--root <dir>] | check [--root <dir>]]"
+
+// versionCommand is c3po version bump and c3po version check. Bump rewrites
+// both version literals in the checkout that holds the working directory.
+// Check exits 1 when the version did not move; install.sh runs it before it
+// replaces the installed binary.
+func versionCommand(args []string, stdout, stderr io.Writer) int {
+	switch args[0] {
+	case "bump":
+		root := "."
+		switch {
+		case len(args) == 2:
+		case len(args) == 4 && args[2] == "--root" && args[3] != "":
+			root = args[3]
+		default:
+			fmt.Fprintln(stderr, versionUsage)
+			return 2
+		}
+		next, err := version.Bump(root, args[1])
+		if err != nil {
+			fmt.Fprintf(stderr, "c3po: version bump: %s\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, next)
+		return 0
+	case "check":
+		root := "."
+		switch {
+		case len(args) == 1:
+		case len(args) == 3 && args[1] == "--root" && args[2] != "":
+			root = args[2]
+		default:
+			fmt.Fprintln(stderr, versionUsage)
+			return 2
+		}
+		if err := version.Check(root, false); err != nil {
+			fmt.Fprintf(stderr, "c3po: version check: %s\n", err)
+			return 1
+		}
+		return 0
+	}
+	fmt.Fprintln(stderr, versionUsage)
+	return 2
 }
 
 func usageCommand(args []string, stdout, stderr io.Writer) int {

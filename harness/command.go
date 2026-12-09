@@ -81,13 +81,16 @@ the launcher's broker, from inside a Session, and its setup outside
   c3po harness merge <child-session>
     merge a closed child's branch into this Session's worktree and run the
     checks on the merged result; a failed check reverses it (inside a Session)
-  c3po harness commit [-m <message>]
-    ask the broker to stage and commit this Session's own worktree, unsigned,
+  c3po harness commit [-m <message>] [--session <id>]
+    stage and commit one Session's worktree, unsigned and with hooks off,
     with the message "Session <id>" or -m; a clean worktree is nothing to
-    commit. It takes no path, repo, or branch, and does not merge, rebase,
-    fetch, or push: the branch stays c3po/<id> for the operator to merge
-    (inside a Session). Its Step's lever is reversible: nothing checked the
-    content, and it sits on the Session's branch
+    commit. The target is this Session, or with --session this Session or a
+    writable task it requested, open or ended; outside a Session --session
+    is required and c3po runs the same checks and git itself. It takes no
+    path, repo, or branch, and does not merge, rebase, fetch, or push: the
+    branch stays c3po/<id> for the operator to merge. The Step is on the
+    target, and its lever is reversible: nothing checked the content, and
+    it sits on the target's branch
   c3po harness fetch [--session <id>] <remote> <branch>
   c3po harness rebase [--session <id>] <upstream>
   c3po harness push [--session <id>] <remote> <branch>
@@ -100,7 +103,7 @@ the launcher's broker, from inside a Session, and its setup outside
     while a rebase is in progress, and prints "already on <upstream>" when
     there is nothing to replay. push sends HEAD to refs/heads/<branch>
     without a force or the pre-push hook and refuses a non-fast-forward.
-    A remote is a name from git remote, never a URL. commit is unchanged
+    A remote is a name from git remote, never a URL
   c3po harness lease <port_range|database|tunnel|job> <name> [--port <port>]
   c3po harness release <kind> <name>
     take or give back a Lease (inside a Session)
@@ -172,8 +175,13 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, gap)
 		}
 		return 0
-	case "spawn", "task", "merge", "commit", "lease", "release":
+	case "spawn", "task", "merge", "lease", "release":
 		return toBroker(args[0], args[1:], stdout, stderr)
+	case "commit":
+		if brokerwire.Socket() != "" {
+			return toBroker(args[0], args[1:], stdout, stderr)
+		}
+		return commitCommand(args[1:], stdout, stderr)
 	case "fetch", "rebase", "push":
 		if brokerwire.Socket() != "" {
 			return toBroker(args[0], args[1:], stdout, stderr)

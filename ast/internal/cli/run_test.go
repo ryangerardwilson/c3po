@@ -10,6 +10,7 @@ import (
 
 	"github.com/ryangerardwilson/c3po/ast/internal/config"
 	"github.com/ryangerardwilson/c3po/ast/internal/files"
+	"github.com/ryangerardwilson/c3po/ast/internal/version"
 )
 
 func TestHelpVersionStatus(t *testing.T) {
@@ -33,7 +34,7 @@ func TestHelpVersionStatus(t *testing.T) {
 		t.Fatal(code)
 	}
 	out.Reset()
-	if code := r.Run([]string{"version"}); code != 0 || !strings.Contains(out.String(), "0.5.0") {
+	if code := r.Run([]string{"version"}); code != 0 || !strings.Contains(out.String(), version.Version) {
 		t.Fatalf("version %q code %d", out.String(), code)
 	}
 	out.Reset()

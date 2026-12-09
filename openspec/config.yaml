@@ -17,6 +17,7 @@ context: |
 rules:
   proposal:
     - Describe the observable problem, outcome, scope and migration impact.
+    - Migration names the version bump; never write that the version stays.
   specs:
     - Use SHALL or MUST and concrete scenarios, including failure behavior.
   tasks:

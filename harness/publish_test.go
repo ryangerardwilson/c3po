@@ -312,8 +312,8 @@ func TestGitIgnoresARetargetingEnvironment(t *testing.T) {
 	}
 }
 
-// Fan-out counts only children and tasks that have not ended; the budget
-// still counts them all.
+// Fan-out and the budget count only children and tasks that have not
+// ended: an ended task takes neither, and a second live task takes both.
 func TestFanOutIgnoresAnEndedTask(t *testing.T) {
 	w := newWorld(t)
 	w.broker.Config.Spawn = Limits{Depth: 2, FanOut: 1, Budget: 3}
@@ -334,7 +334,13 @@ func TestFanOutIgnoresAnEndedTask(t *testing.T) {
 		t.Fatalf("a live task took no fan-out: %q", why)
 	}
 	w.broker.Config.Spawn = Limits{Depth: 2, FanOut: 5, Budget: 2}
+	if why := w.broker.overLimit(s); why != "" {
+		t.Fatalf("the ended task took budget: %s", why)
+	}
+	if err := insertTask("live2", w.repo, s.ID); err != nil {
+		t.Fatal(err)
+	}
 	if why := w.broker.overLimit(s); !strings.Contains(why, "budget") {
-		t.Fatalf("the budget dropped the ended task: %q", why)
+		t.Fatalf("a second live task took no budget: %q", why)
 	}
 }

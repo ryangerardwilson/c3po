@@ -18,6 +18,7 @@ Usage:
   install.sh help            Show this help
 
 Installs to \$C3PO_INSTALL_DIR or ~/.local/bin.
+Builds a temp binary first and installs it only when its c3po version check passes.
 Links rgw-ast to the same binary, removes xl, cx, and complexity links that point at it, and removes a managed nlp launcher.
 Removes ~/.local/bin/notify and installs the ryan.notify omarchy-shell plugin.
 EOF
@@ -121,8 +122,18 @@ install_from_source() {
   read -r version commit source_hash < <(source_version_meta "$source_path")
   build_time="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   ldflags="$(build_ldflags "$version" "$commit" "$source_hash" "$build_time")"
-  (cd "$source_path" && GOWORK=off CGO_ENABLED=0 go build -ldflags "$ldflags" -o "$INSTALL_DIR/$APP" ./cmd/c3po)
-  chmod 755 "$INSTALL_DIR/$APP"
+  # Build beside the installed binary, check the version with the new
+  # build, and only then rename it into place. A failed check leaves the
+  # installed binary alone.
+  local tmp
+  tmp="$(mktemp "$INSTALL_DIR/.$APP.XXXXXX")"
+  trap 'rm -f "$tmp"' EXIT
+  (cd "$source_path" && GOWORK=off CGO_ENABLED=0 go build -ldflags "$ldflags" -o "$tmp" ./cmd/c3po)
+  chmod 755 "$tmp"
+  "$tmp" version check --root "$source_path" ||
+    die "the version did not move; run c3po version bump patch|minor|major and commit it"
+  mv -f "$tmp" "$INSTALL_DIR/$APP"
+  trap - EXIT
   link_name rgw-ast
   remove_compat_link xl
   remove_compat_link cx

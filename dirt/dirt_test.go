@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ryangerardwilson/c3po/internal/version"
 )
 
 // isolate keeps the user's git config and hooks out of the fixtures.
@@ -406,7 +408,7 @@ func TestHelpAndVersion(t *testing.T) {
 	}
 	for _, word := range []string{"version", "--version", "-v"} {
 		out, _, code := run(word)
-		if code != 0 || !strings.HasPrefix(out, "c3po 0.5.0") {
+		if code != 0 || !strings.HasPrefix(out, "c3po "+version.Version) {
 			t.Fatalf("%s: code %d\n%s", word, code, out)
 		}
 	}

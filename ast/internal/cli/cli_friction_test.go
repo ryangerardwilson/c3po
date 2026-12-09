@@ -12,6 +12,7 @@ import (
 	"github.com/ryangerardwilson/c3po/ast/internal/config"
 	"github.com/ryangerardwilson/c3po/ast/internal/files"
 	"github.com/ryangerardwilson/c3po/ast/internal/trace"
+	"github.com/ryangerardwilson/c3po/ast/internal/version"
 )
 
 func frictionRunner(t *testing.T, threshold int) (Runner, *bytes.Buffer, *bytes.Buffer, string) {
@@ -34,7 +35,7 @@ func frictionRunner(t *testing.T, threshold int) (Runner, *bytes.Buffer, *bytes.
 func TestVersionFlagAndShowPath(t *testing.T) {
 	r, out, errB, ws := frictionRunner(t, 100000)
 	mustWrite(t, filepath.Join(ws, "AGENTS.md"), "# Title\n\n## Section\n")
-	if code := r.Run([]string{"--version"}); code != 0 || !strings.Contains(out.String(), "0.5.0") {
+	if code := r.Run([]string{"--version"}); code != 0 || !strings.Contains(out.String(), version.Version) {
 		t.Fatalf("--version %d %q", code, out.String())
 	}
 	out.Reset()

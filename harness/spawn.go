@@ -128,8 +128,9 @@ func (b *Broker) spawnRefusal(parent *Session, p Profile, r spawnRequest) (strin
 
 // overLimit says which spawn limit a new child or task of parent would
 // pass, or "". Fan-out counts parent's children and the tasks it asked for
-// that have not ended; the budget counts every child Session and delegated
-// task of parent's Task, ended or not.
+// that have not ended; the budget counts the child Sessions and delegated
+// tasks of parent's Task that have not ended. Both are live: an ended
+// Session or task frees its place.
 func (b *Broker) overLimit(parent *Session) string {
 	l := b.Config.Spawn
 	if !l.set() {
@@ -149,16 +150,16 @@ func (b *Broker) overLimit(parent *Session) string {
 	if children+tasks >= l.FanOut {
 		return fmt.Sprintf("session %s already has %d live children and tasks, the fan-out limit", parent.ID, children+tasks)
 	}
-	inTask, err := countWhere("harness_session", "parent_id IS NOT NULL AND task_id = "+q(parent.TaskID))
+	inTask, err := countWhere("harness_session", "parent_id IS NOT NULL AND task_id = "+q(parent.TaskID)+" AND ended_at IS NULL")
 	if err != nil {
 		return err.Error()
 	}
-	delegated, err := countWhere("harness_task", "requested_by IN (SELECT id FROM harness_session WHERE task_id = "+q(parent.TaskID)+")")
+	delegated, err := countWhere("harness_task", "requested_by IN (SELECT id FROM harness_session WHERE task_id = "+q(parent.TaskID)+") AND ended_at IS NULL")
 	if err != nil {
 		return err.Error()
 	}
 	if inTask+delegated >= l.Budget {
-		return fmt.Sprintf("task %s already has %d child and delegated sessions, the budget", parent.TaskID, inTask+delegated)
+		return fmt.Sprintf("task %s already has %d live child and delegated sessions, the budget", parent.TaskID, inTask+delegated)
 	}
 	return ""
 }

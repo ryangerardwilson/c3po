@@ -194,8 +194,11 @@ func (p publishSteps) refuse(stderr io.Writer, detail, guard, why string) {
 }
 
 func (p publishSteps) executed(stderr io.Writer, detail, branch string) {
+	p.executedWith(stderr, detail, []Check{{Name: "publish", Result: "allowed", Detail: branch}})
+}
+
+func (p publishSteps) executedWith(stderr io.Writer, detail string, checks []Check) {
 	for _, id := range p.ids() {
-		checks := []Check{{Name: "publish", Result: "allowed", Detail: branch}}
 		if err := recordStep(id[0], p.op, "executed", detailFor(id[1], detail), checks); err != nil {
 			fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
 		}
@@ -214,12 +217,13 @@ func sessionExists(id string) string {
 }
 
 // publishTargetFor is the Session id names for caller, or why it is
-// refused. A read-only caller is refused. Inside a Session the target is
+// refused, for a publish command or a commit. A read-only caller is
+// refused. Inside a Session the target is
 // the caller or a task Session the caller requested, ended or open. A task
 // Session that never held a job Lease was opened read-only and is refused.
 func publishTargetFor(caller *Session, id string) (publishTarget, string) {
 	if caller != nil && caller.ReadOnly {
-		return publishTarget{}, fmt.Sprintf("session %s is read-only; it cannot fetch, rebase, or push", caller.ID)
+		return publishTarget{}, fmt.Sprintf("session %s is read-only; it cannot commit, fetch, rebase, or push", caller.ID)
 	}
 	var rows []publishTarget
 	err := sqlxdb.Query("SELECT s.id, s.worktree, s.branch, COALESCE(t.requested_by, '') AS requested_by, "+

@@ -3,8 +3,11 @@ package scout
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/ryangerardwilson/c3po/internal/version"
 )
 
 var portedScouts = []string{"clippy", "deport", "dirt", "gcal", "gdrive", "gmail", "idealake", "looptab", "mess", "notify", "pass", "slack", "tunnel"}
@@ -169,8 +172,62 @@ func TestHelpFlagSelectsAFeature(t *testing.T) {
 
 func TestVersion(t *testing.T) {
 	out, code := call("c3po", "version")
-	if code != 0 || !bytes.Contains(out, []byte("c3po 0.5.0")) {
+	if code != 0 || !bytes.Contains(out, []byte("c3po "+version.Version)) {
 		t.Fatalf("code %d\n%s", code, out)
+	}
+}
+
+// c3po version bump and check work on the checkout they are pointed at.
+// A bare bump is a usage error and writes nothing; a word after version
+// that is not bump or check is too.
+func TestVersionBumpAndCheck(t *testing.T) {
+	for _, kv := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"} {
+		t.Setenv(kv, "t")
+	}
+	dir := t.TempDir()
+	files := map[string]string{
+		"internal/version/version.go":     "package version\n\nvar (\n\tVersion = \"0.5.0\"\n)\n",
+		"ast/internal/version/version.go": "package version\n\nvar Version = \"0.5.0\"\n",
+		"a.txt":                           "one\n",
+	}
+	for name, body := range files {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitIn := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", dir, "-c", "commit.gpgsign=false"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	gitIn("init", "-q")
+	gitIn("add", "-A")
+	gitIn("commit", "-qm", "init")
+	gitIn("commit", "-q", "--allow-empty", "-m", "again")
+	if out, code := call("c3po", "version", "check", "--root", dir); code != 1 || !bytes.Contains(out, []byte("c3po version bump")) {
+		t.Fatalf("check without a bump %d\n%s", code, out)
+	}
+	t.Chdir(dir)
+	for _, args := range [][]string{{"bump"}, {"bump", "huge"}, {"nope"}, {"check", "--root"}} {
+		out, code := call(append([]string{"c3po", "version"}, args...)...)
+		if code == 0 || bytes.Contains(out, []byte("0.6.0")) {
+			t.Fatalf("%v %d\n%s", args, code, out)
+		}
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "ast/internal/version/version.go")); !bytes.Contains(b, []byte(`"0.5.0"`)) {
+		t.Fatalf("a refused bump wrote:\n%s", b)
+	}
+	if out, code := call("c3po", "version", "bump", "minor"); code != 0 || string(out) != "0.6.0\n" {
+		t.Fatalf("bump %d\n%s", code, out)
+	}
+	gitIn("commit", "-qam", "bump")
+	if out, code := call("c3po", "version", "check"); code != 0 || len(out) != 0 {
+		t.Fatalf("check after a bump %d\n%s", code, out)
 	}
 }
 
@@ -222,7 +279,7 @@ func TestXLIsNotACommand(t *testing.T) {
 		t.Fatalf("name %d\n%s", namedCode, named)
 	}
 	out, code = call("xl", "version")
-	if code != 0 || string(out) == "0.1.0\n" || !bytes.Contains(out, []byte("c3po 0.5.0")) {
+	if code != 0 || string(out) == "0.1.0\n" || !bytes.Contains(out, []byte("c3po "+version.Version)) {
 		t.Fatalf("xl version %d\n%s", code, out)
 	}
 }

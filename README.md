@@ -42,7 +42,7 @@ This is the smallest system that lets agents ship while still protecting invaria
 
 ## Install
 
-Public source is https://github.com/ryangerardwilson/c3po. Release tags are `vX.Y.Z`. The source version is 0.5.0. The published tag stays v0.4.0 until this version is tagged.
+Public source is https://github.com/ryangerardwilson/c3po. Release tags are `vX.Y.Z`. The source version is 0.6.0.
 
 From a checkout:
 
@@ -50,7 +50,7 @@ From a checkout:
 ./install.sh
 ```
 
-The binary is installed to `$C3PO_INSTALL_DIR` or `~/.local/bin`, with an `rgw-ast` symlink beside it. An `xl` symlink that points at this binary is removed. A standalone `~/.local/bin/notify` binary or symlink is removed, and the `ryan.notify` omarchy-shell plugin is copied from `notify/plugin/` to `${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/ryan.notify/`. A clean checkout reports `c3po 0.5.0+<commit>`. Uncommitted changes add `-dirty`.
+The binary is installed to `$C3PO_INSTALL_DIR` or `~/.local/bin`, with an `rgw-ast` symlink beside it. An `xl` symlink that points at this binary is removed. A standalone `~/.local/bin/notify` binary or symlink is removed, and the `ryan.notify` omarchy-shell plugin is copied from `notify/plugin/` to `${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/ryan.notify/`. A clean install reports `c3po <version>+<commit>`. Uncommitted changes add `-dirty`. A commit that is installed moves that version with `c3po version bump`.
 
 Go installs the same module without the `rgw-ast` link:
 

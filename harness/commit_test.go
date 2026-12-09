@@ -75,13 +75,77 @@ func TestACleanCommitCreatesNoCommit(t *testing.T) {
 	assertRefused(t, s, "commit", "usage")
 }
 
-// Outside a Session there is no broker to commit.
-func TestCommitOutsideASessionFails(t *testing.T) {
+// Outside a Session --session is required.
+func TestCommitOutsideASessionNeedsASession(t *testing.T) {
 	t.Setenv("C3PO_BROKER", "")
 	var out, errb bytes.Buffer
-	if code := Run([]string{"commit", "-m", "ship"}, &out, &errb); code == 0 || !strings.Contains(errb.String(), "not inside a harness Session") {
+	if code := Run([]string{"commit", "-m", "ship"}, &out, &errb); code != 2 || !strings.Contains(errb.String(), "--session <id> is required") {
 		t.Fatalf("exit %d: %s %s", code, out.String(), errb.String())
 	}
+}
+
+// A requester commits an ended writable task it asked for with --session.
+// The commit lands on the task's branch and is a Step on the task Session
+// and on the requester. An ended task someone else requested is refused
+// and keeps its change.
+func TestACommitOfAnEndedTaskTheCallerRequested(t *testing.T) {
+	w := newWorld(t)
+	requester, stranger := w.session(), w.session()
+	other, _ := w.taskRepo()
+	otherHead, _ := git(other, "rev-parse", "HEAD")
+	p, _ := w.broker.Config.Profile("claude", w.home)
+	task, why, err := w.broker.openTask(requester, p, other, taskRequest{agent: "claude"})
+	if why != "" || err != nil {
+		t.Fatalf("task %s %v", why, err)
+	}
+	writeFile(t, filepath.Join(task.Worktree, "t.txt"), "t\n")
+	if err := endSession(task); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	code := w.broker.commit(requester, brokerwire.Request{Op: "commit", Args: []string{"--session", task.ID, "-m", "ship"}}, &out, &errb)
+	if code != 0 || !strings.Contains(out.String(), "on branch "+task.Branch) {
+		t.Fatalf("commit %d: %s %s", code, out.String(), errb.String())
+	}
+	if subject, err := git(other, "log", "-1", "--format=%s", task.Branch); err != nil || subject != "ship" {
+		t.Fatalf("subject %q %v", subject, err)
+	}
+	if head, _ := git(other, "rev-parse", "HEAD"); head != otherHead {
+		t.Fatal("the other repo's branch moved")
+	}
+	if status, _ := git(requester.Worktree, "status", "--porcelain"); status != "" {
+		t.Fatalf("the requester's worktree changed: %s", status)
+	}
+	if stepCount(t, task, "commit", "executed") != 1 || stepCount(t, requester, "commit", "executed") != 1 {
+		t.Fatal("the commit is not a Step on both Sessions")
+	}
+	if checks, err := stepChecks(task.ID, "commit"); err != nil || len(checks) != 2 || checks[1] != lever(leverReversible) {
+		t.Fatalf("checks: %+v %v", checks, err)
+	}
+
+	theirs, _ := w.taskRepo()
+	foreign, why, err := w.broker.openTask(stranger, p, theirs, taskRequest{agent: "claude"})
+	if why != "" || err != nil {
+		t.Fatalf("task %s %v", why, err)
+	}
+	writeFile(t, filepath.Join(foreign.Worktree, "s.txt"), "s\n")
+	if err := endSession(foreign); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := git(foreign.Worktree, "rev-parse", "HEAD")
+	out.Reset()
+	errb.Reset()
+	code = w.broker.commit(requester, brokerwire.Request{Op: "commit", Args: []string{"--session", foreign.ID}}, &out, &errb)
+	if code != 1 || !strings.Contains(errb.String(), "nor a task it requested") {
+		t.Fatalf("commit of another's task %d: %s %s", code, out.String(), errb.String())
+	}
+	if after, _ := git(foreign.Worktree, "rev-parse", "HEAD"); after != before {
+		t.Fatal("a refused commit made a commit")
+	}
+	if status, _ := git(foreign.Worktree, "status", "--porcelain"); status == "" {
+		t.Fatal("a refused commit staged or dropped the change")
+	}
+	assertRefused(t, requester, "commit", "commit")
 }
 
 // A task Session commits its own branch in the other repo. The other
@@ -146,4 +210,52 @@ func TestACommitRunsNoHooks(t *testing.T) {
 	if err != nil || len(checks) != 2 || checks[1] != lever(leverReversible) {
 		t.Fatalf("checks: %+v %v", checks, err)
 	}
+}
+
+// The broker checks the version before it stages. A repo with no version
+// file commits as before. A repo with internal/version/version.go refuses a
+// commit that changes files and leaves the constant where HEAD has it, and
+// commits once the bump is part of the same commit.
+func TestACommitNeedsTheVersionToMove(t *testing.T) {
+	w := newWorld(t)
+	s := w.session()
+	writeFile(t, filepath.Join(s.Worktree, "a.txt"), "ONE\n")
+	if code, out := brokerCommit(t, s); code != 0 {
+		t.Fatalf("no version file %d: %s", code, out)
+	}
+
+	w = newWorld(t)
+	writeFile(t, filepath.Join(w.repo, "internal", "version", "version.go"), "package version\n\nvar Version = \"0.1.0\"\n")
+	for _, args := range [][]string{{"add", "-A"}, {"-c", "commit.gpgsign=false", "commit", "-q", "-m", "version"}} {
+		if _, err := git(w.repo, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s = w.session()
+	before, _ := git(s.Worktree, "rev-parse", "HEAD")
+	writeFile(t, filepath.Join(s.Worktree, "a.txt"), "ONE\n")
+	if code, out := brokerCommit(t, s); code != 1 || !strings.Contains(out, "c3po version bump") {
+		t.Fatalf("no bump %d: %s", code, out)
+	}
+	if after, _ := git(s.Worktree, "rev-parse", "HEAD"); after != before {
+		t.Fatal("a refused commit made a commit")
+	}
+	if staged, _ := git(s.Worktree, "diff", "--cached", "--name-only"); staged != "" {
+		t.Fatalf("a refused commit staged %s", staged)
+	}
+	assertRefused(t, s, "commit", "version")
+	writeFile(t, filepath.Join(s.Worktree, "internal", "version", "version.go"), "package version\n\nvar Version = \"0.1.1\"\n")
+	if code, out := brokerCommit(t, s); code != 0 {
+		t.Fatalf("bumped %d: %s", code, out)
+	}
+}
+
+func brokerCommit(t *testing.T, s *Session) (int, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	code, err := brokerwire.Call(s.Socket, brokerwire.Request{Op: "commit", Args: []string{"-m", "ship"}, Dir: s.Worktree}, &out, &errb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return code, out.String() + errb.String()
 }

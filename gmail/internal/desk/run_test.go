@@ -9,6 +9,7 @@ import (
 
 	"github.com/ryangerardwilson/c3po/gmail/internal/config"
 	"github.com/ryangerardwilson/c3po/gmail/internal/mailbox"
+	"github.com/ryangerardwilson/c3po/internal/version"
 )
 
 func TestHelpVersionAndUsage(t *testing.T) {
@@ -21,7 +22,7 @@ func TestHelpVersionAndUsage(t *testing.T) {
 		t.Fatalf("help: %d %q", code, out)
 	}
 	out, _, code = run(t, nil, []string{"version"})
-	if code != 0 || !strings.Contains(out, "c3po 0.5.0") {
+	if code != 0 || !strings.Contains(out, "c3po "+version.Version) {
 		t.Fatalf("version: %d %q", code, out)
 	}
 	_, err, code = run(t, nil, []string{"upgrade"})

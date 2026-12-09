@@ -92,9 +92,10 @@ func TestATaskWithoutLimitsIsRefused(t *testing.T) {
 	}
 }
 
-// A task counts toward budget alongside spawns whether or not it has
-// ended, it counts toward fan-out only while it is open, and a task
-// Session at the depth limit cannot ask for another.
+// A task counts toward budget alongside spawns, and toward fan-out, only
+// while it is open, and a task Session at the depth limit cannot ask for
+// another. Once every child and task has ended, a budget of 1 still lets
+// a task and a spawn through.
 func TestATaskPastTheLimitIsRefused(t *testing.T) {
 	needLandlock(t)
 	w := newWorld(t)
@@ -118,16 +119,16 @@ func TestATaskPastTheLimitIsRefused(t *testing.T) {
 	if code := w.broker.task(requester, taskReq("--repo", other, "--read-only", "claude", "--", "-c", "true"), &out, &errb); code != 0 {
 		t.Fatalf("a third task after two ended %d %s", code, errb.String())
 	}
-	w.broker.Config.Spawn = Limits{Depth: 1, FanOut: 5, Budget: 2}
+	w.broker.Config.Spawn = Limits{Depth: 1, FanOut: 5, Budget: 1}
 	errb.Reset()
-	if code := w.broker.task(requester, taskReq("--repo", other, "--read-only", "claude", "--", "-c", "true"), &out, &errb); code != 1 || !strings.Contains(errb.String(), "budget") {
-		t.Fatalf("task past the budget %d %s", code, errb.String())
+	if code := w.broker.task(requester, taskReq("--repo", other, "--read-only", "claude", "--", "-c", "true"), &out, &errb); code != 0 {
+		t.Fatalf("ended tasks took budget %d %s", code, errb.String())
 	}
 	errb.Reset()
-	if code := w.broker.spawn(requester, spawnReq("claude", "--", "-c", "true"), &out, &errb); code != 1 || !strings.Contains(errb.String(), "budget") {
-		t.Fatalf("spawn past the budget %d %s", code, errb.String())
+	if code := w.broker.spawn(requester, spawnReq("claude", "--", "-c", "true"), &out, &errb); code != 0 {
+		t.Fatalf("ended children took budget %d %s", code, errb.String())
 	}
-	if rows := taskSessions(t, requester); len(rows) != 2 {
+	if rows := taskSessions(t, requester); len(rows) != 3 {
 		t.Fatalf("task sessions %+v", rows)
 	}
 }

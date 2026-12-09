@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/ryangerardwilson/c3po/internal/version"
 )
 
 func TestScreenHelpNamesTheKeys(t *testing.T) {
@@ -17,7 +19,7 @@ func TestScreenHelpNamesTheKeys(t *testing.T) {
 		}
 	}
 	out.Reset()
-	if code := Screen([]string{"version"}, &out, &errb); code != 0 || !strings.Contains(out.String(), "c3po 0.5.0") {
+	if code := Screen([]string{"version"}, &out, &errb); code != 0 || !strings.Contains(out.String(), "c3po "+version.Version) {
 		t.Fatalf("version %d\n%s", code, out.String())
 	}
 	errb.Reset()
