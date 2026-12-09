@@ -82,6 +82,11 @@ func (b *Broker) handler(s *Session) brokerwire.Handler {
 				return readOnly(s, req, stderr)
 			}
 			return b.merge(s, req, stdout, stderr)
+		case "commit":
+			if s.ReadOnly {
+				return readOnly(s, req, stderr)
+			}
+			return b.commit(s, req, stdout, stderr)
 		case "lease":
 			return b.lease(s, req.Args, stdout, stderr)
 		case "release":
@@ -146,12 +151,12 @@ func otherRepoHint(s *Session, path string) string {
 	return fmt.Sprintf("; to change %s, run `c3po harness task --repo %s <agent>`", root, root)
 }
 
-// readOnly refuses a write or a merge from a read-only Session, as a
+// readOnly refuses a write, a merge, or a commit from a read-only Session, as a
 // refused Step with the guard read_only.
 func readOnly(s *Session, req brokerwire.Request, stderr io.Writer) int {
 	action := "edit"
 	switch req.Op {
-	case "delete", "merge":
+	case "delete", "merge", "commit":
 		action = req.Op
 	}
 	why := fmt.Sprintf("session %s is read-only; the broker does not %s for it", s.ID, req.Op)

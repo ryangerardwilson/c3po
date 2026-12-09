@@ -80,6 +80,12 @@ the launcher's broker, from inside a Session, and its setup outside
     Session)
   c3po harness merge <child-session>
     merge a closed child's branch into this Session's worktree (inside a Session)
+  c3po harness commit [-m <message>]
+    ask the broker to stage and commit this Session's own worktree, unsigned,
+    with the message "Session <id>" or -m; a clean worktree is nothing to
+    commit. It takes no path, repo, or branch, and does not merge, rebase,
+    fetch, or push: the branch stays c3po/<id> for the operator to merge
+    (inside a Session)
   c3po harness lease <port_range|database|tunnel|job> <name> [--port <port>]
   c3po harness release <kind> <name>
     take or give back a Lease (inside a Session)
@@ -111,7 +117,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, gap)
 		}
 		return 0
-	case "spawn", "task", "merge", "lease", "release":
+	case "spawn", "task", "merge", "commit", "lease", "release":
 		return toBroker(args[0], args[1:], stdout, stderr)
 	case "tesseract":
 		return tesseractCommand(args[1:], stdout, stderr)

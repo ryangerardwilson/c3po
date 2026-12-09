@@ -288,6 +288,18 @@ A Session SHALL change another repo only by asking the broker with `c3po harness
 - **THEN** the broker MUST refuse the path as outside the Session's worktree
 - **AND** the refusal SHALL say `to change <root>, run c3po harness task --repo <root> <agent>`
 
+### Requirement: A Session commits its own branch through the broker
+
+A Session SHALL commit its own worktree only by asking the broker with `c3po harness commit [-m <message>]`; outside a Session the command MUST fail. The broker SHALL run git, from outside the sandbox, only in the calling Session's worktree: it SHALL stage the worktree and commit it unsigned on the Session's branch `c3po/<id>`, with the message `Session <id>` or the `-m` message. A clean worktree SHALL be nothing to commit, exit 0, and create no commit. The request MUST NOT take a path, a repo, or a branch, and the broker MUST NOT merge, rebase, fetch, or push for it; the branch stays for the operator to merge. The broker MUST refuse a commit from a read-only Session. The commit SHALL be a Step with action `commit` on the Session. This holds for a task Session and for any other Session, and `c3po harness merge` is unchanged.
+
+#### Scenario: A task Session commits its own branch
+
+- **GIVEN** a writable task Session on another repo whose worktree has a change
+- **WHEN** it runs `c3po harness commit -m ship`
+- **THEN** the broker SHALL commit the change on the task Session's branch with the subject `ship`
+- **AND** the requester's repo and the other repo's checked-out branch SHALL NOT change
+- **AND** `c3po harness merge` of the task Session from the requester MUST still be refused
+
 ### Requirement: The broker grants and refuses Leases
 
 The broker SHALL grant a Session a Lease on a named resource of a kind: a port range, a database, a tunnel, or a job. A Lease name SHALL be unique among unreleased Leases of the same kind, and the broker MUST refuse a second claim of a name that is held and unreleased. A child Session's Leases SHALL fall inside its parent's.
