@@ -486,3 +486,26 @@ Inside a sandbox the skills directory SHALL be read-only. A skill write requeste
 - **GIVEN** a caller with `C3PO_ACTOR=agent`
 - **WHEN** it runs `c3po skills list`, `get`, `remove`, or `rename` with `--tier private`
 - **THEN** c3po MUST refuse before nebula runs
+
+### Requirement: gh runs through the broker
+
+Inside a Session the `gh` on PATH SHALL be a shim that asks the broker with `c3po harness gh <args...>`. The broker SHALL run the real `gh` outside the sandbox, with the operator's environment, so the keyring login is visible and the session marker variables are not. The broker MUST NOT place `GH_TOKEN` in the session. `~/.config/gh` SHALL be hidden from the sandbox. The broker MUST refuse, and MUST NOT run `gh`, when the arguments are `auth token`, `auth login`, `auth logout`, `auth refresh`, `auth switch`, or include `-t` or `--show-token`. Any other `gh` command SHALL run, and the request SHALL be a run Step. Outside a Session, `c3po harness gh` SHALL exec the real `gh`.
+
+#### Scenario: A session lists workflow runs through the broker
+
+- **GIVEN** a Session
+- **WHEN** it runs `gh run list`
+- **THEN** the broker SHALL run `gh` outside the sandbox where the operator's keyring is visible
+- **AND** the session environment SHALL NOT contain `GH_TOKEN`
+
+#### Scenario: Printing the token is refused
+
+- **WHEN** a Session runs `gh auth token` or `gh auth status -t`
+- **THEN** the broker MUST refuse the command
+- **AND** `gh` MUST NOT be executed
+
+#### Scenario: The saved gh login is not readable
+
+- **GIVEN** `~/.config/gh/hosts.yml` exists
+- **WHEN** a Session tries to read it
+- **THEN** the read MUST fail

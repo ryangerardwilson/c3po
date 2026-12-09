@@ -227,7 +227,8 @@ start an agent inside the harness
   hidden, and c3po ast patch, create, append, delete, move, and apply go
   through the broker, and so do tesseract set, register, unregister, and
   list, apply, snapshot, and restore desktop, which the broker runs
-  outside the sandbox, and so does c3po harness launcher, which writes the
+  outside the sandbox, and so does gh, which the broker runs with the
+  operator's keyring, and so does c3po harness launcher, which writes the
   worktree's .config/hypr/launch-chromium-devtools.sh onto the live one.
   Before Grok starts,
   the launcher records that worktree in ~/.grok/trusted_folders.toml.

@@ -40,7 +40,7 @@ func HostFromEnv() Host {
 }
 
 // Hidden is every path a sandbox may not read or connect to: the 1Password
-// token and the 1Password CLI's state, SSH and GnuPG keys and the git
+// token and the 1Password CLI's state, the gh login, SSH and GnuPG keys and the git
 // signing key, and the tmux, systemd user bus, D-Bus, Docker, SSH agent,
 // and Wayland sockets.
 func (h Host) Hidden() []string {
@@ -48,6 +48,7 @@ func (h Host) Hidden() []string {
 		filepath.Join(h.Home, ".ssh"),
 		filepath.Join(h.Home, ".gnupg"),
 		filepath.Join(h.Home, ".config", "op"),
+		filepath.Join(h.Home, ".config", "gh"),
 		filepath.Join(h.Home, ".config", "c3po", "pass"),
 		filepath.Join(h.TmuxTmpDir, fmt.Sprintf("tmux-%d", h.UID)),
 		"/run/docker.sock",

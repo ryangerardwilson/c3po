@@ -106,6 +106,11 @@ the launcher's broker, from inside a Session, and its setup outside
     what the tesseract shim in a Session runs: set, register, unregister,
     and list, apply, snapshot, or restore desktop go to the broker, which
     runs them outside the sandbox; any other command runs tesseract here
+  c3po harness gh <args...>
+    what the gh shim in a Session runs: the broker runs the real gh outside
+    the sandbox, with the operator's keyring. auth token, login, logout,
+    refresh, switch, and -t or --show-token are refused. Outside a Session
+    this execs the real gh
   c3po harness launcher
     ask the broker to write this Session's worktree file
     .config/hypr/launch-chromium-devtools.sh onto the live
@@ -139,6 +144,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return publishCommand(args[0], args[1:], stdout, stderr)
 	case "tesseract":
 		return tesseractCommand(args[1:], stdout, stderr)
+	case "gh":
+		return ghCommand(args[1:], stdout, stderr)
 	case "launcher":
 		return launcherCommand(args[1:], stdout, stderr)
 	}
