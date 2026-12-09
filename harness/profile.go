@@ -134,8 +134,9 @@ var (
 
 var desktopWordRE = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
-// check refuses a [launcher] path that leaves the home or the worktree and
-// a [tesseract] split that would run anything but list desktop at once.
+// check refuses a [launcher] path that leaves the home or the worktree, a
+// [tesseract] split that would run anything but list desktop at once, and a
+// [[task.promote]] rule checkPromote refuses.
 func (c Config) check() error {
 	if _, err := c.launcherPath(); err != nil {
 		return err
@@ -157,6 +158,11 @@ func (c Config) check() error {
 		}
 		if words[0] == "list" {
 			return fmt.Errorf("[tesseract] stage %q: list only prints and runs at once", e)
+		}
+	}
+	for _, t := range c.Tasks {
+		if err := t.checkPromote(); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -220,10 +226,71 @@ func desktopMatch(entry string, argv []string) bool {
 	return true
 }
 
-// taskConfig is one [[task]] entry.
+// taskConfig is one [[task]] entry. Promote are the rules by which the
+// broker merges a pull request on that repo's origin.
 type taskConfig struct {
-	Repo   string   `toml:"repo"`
-	Agents []string `toml:"agents"`
+	Repo    string        `toml:"repo"`
+	Agents  []string      `toml:"agents"`
+	Promote []promoteRule `toml:"promote"`
+}
+
+// promoteRule is one [[task.promote]] entry: a pull request into Base,
+// from Head when Head is set, merges with Method, squash, merge, or rebase.
+type promoteRule struct {
+	Base   string `toml:"base"`
+	Head   string `toml:"head"`
+	Method string `toml:"method"`
+}
+
+// checkPromote refuses a rule with no base, a branch that is not one plain
+// name, a method other than squash, merge, or rebase, and a second rule for
+// the same base and head.
+func (t taskConfig) checkPromote() error {
+	seen := map[[2]string]bool{}
+	for _, r := range t.Promote {
+		where := fmt.Sprintf("[[task]] %s promote base %q head %q", t.Repo, r.Base, r.Head)
+		if r.Base == "" {
+			return fmt.Errorf("[[task]] %s promote: base is required", t.Repo)
+		}
+		if err := refName("base", r.Base); err != nil {
+			return fmt.Errorf("%s: %w", where, err)
+		}
+		if r.Head != "" {
+			if err := refName("head", r.Head); err != nil {
+				return fmt.Errorf("%s: %w", where, err)
+			}
+		}
+		switch r.Method {
+		case "squash", "merge", "rebase":
+		default:
+			return fmt.Errorf("%s: method %q is not squash, merge, or rebase", where, r.Method)
+		}
+		key := [2]string{r.Base, r.Head}
+		if seen[key] {
+			return fmt.Errorf("%s is given twice", where)
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
+// promoteMethod is the method of the rule for a pull request from head into
+// base: a rule naming head wins over one that names only base. "" is no
+// rule.
+func (t taskConfig) promoteMethod(base, head string) string {
+	method := ""
+	for _, r := range t.Promote {
+		if r.Base != base {
+			continue
+		}
+		if r.Head == head {
+			return r.Method
+		}
+		if r.Head == "" {
+			method = r.Method
+		}
+	}
+	return method
 }
 
 type agentConfig struct {

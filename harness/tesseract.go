@@ -63,7 +63,8 @@ func tesseractCommand(args []string, stdout, stderr io.Writer) int {
 // files or the desktop record, so the broker does not run it: it stages the
 // argv in the Session's deploy directory, replacing any earlier stage, and
 // prints the SHA-256 of the staged file for c3po harness tesseract apply
-// --session <id> --expect-hash <sha256>. Any other tesseract command is
+// --session <id> --expect-hash <sha256>, a line it also copies to the
+// operator's clipboard. Any other tesseract command is
 // refused. The request is recorded as a run Step.
 func (b *Broker) tesseract(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
 	detail := strings.Join(append([]string{"tesseract"}, req.Args...), " ")
@@ -108,7 +109,9 @@ func (b *Broker) tesseract(s *Session, req brokerwire.Request, stdout, stderr io
 		fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
 	}
 	hash := stageHash(argv)
-	fmt.Fprintf(stdout, "staged %s, sha256 %s; operator applies with: c3po harness tesseract apply --session %s --expect-hash %s\n", detail, hash, s.ID, hash)
+	apply := fmt.Sprintf("c3po harness tesseract apply --session %s --expect-hash %s", s.ID, hash)
+	fmt.Fprintf(stdout, "staged %s, sha256 %s; operator applies with: %s\n", detail, hash, apply)
+	b.copyApplyLine(apply, stderr)
 	return 0
 }
 

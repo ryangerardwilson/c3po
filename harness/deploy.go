@@ -12,18 +12,19 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/ryangerardwilson/c3po/clippy"
 	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 )
 
 // A broker operation is executed only when it names its lever: verified,
 // when the broker checked the outcome (a merge whose checks passed on the
-// merged result) or the effect is a fixed read-only command (a gh allowlist
-// read, tesseract list desktop), or reversible, when it is a content-bearing
-// change the broker did not judge and can be undone: a commit on the
-// Session's branch, a stage, an apply that kept a backup, gh pr create, or
-// a merge that failed and was reversed. An operation with no lever is not
-// executed; it is staged in the Session's deploy directory for the
-// operator to apply.
+// merged result, a gh pr merge re-read as MERGED) or the effect is a fixed
+// read-only command (a gh read or run watch, tesseract list desktop), or
+// reversible, when it is a content-bearing change the broker did not judge
+// and can be undone: a commit on the Session's branch, a stage, an apply
+// that kept a backup, gh pr create, or a merge that failed and was
+// reversed. An operation with no lever is not executed; it is staged in the
+// Session's deploy directory for the operator to apply.
 const (
 	leverVerified   = "verified"
 	leverReversible = "reversible"
@@ -235,4 +236,26 @@ func stagedSession(id string) (*Session, error) {
 		return nil, fmt.Errorf("session %s has no worktree", id)
 	}
 	return s, nil
+}
+
+// copyApplyLine puts line, the apply command a stage printed, on the
+// operator's clipboard with wl-copy, run outside the sandbox with the
+// broker's environment, so its WAYLAND_DISPLAY. line is always the one the
+// broker wrote, never agent text. Without a WAYLAND_DISPLAY there is no
+// clipboard and nothing is said; otherwise it says on stderr whether the
+// line was copied. A failed copy never fails the stage.
+func (b *Broker) copyApplyLine(line string, stderr io.Writer) {
+	env := operatorEnv(b.Env)
+	if envValue(env, "WAYLAND_DISPLAY") == "" {
+		return
+	}
+	bin, err := agentBinary("wl-copy", envValue(env, "PATH"))
+	if err == nil {
+		err = clippy.WLCopy{Bin: bin, Env: env}.Copy(line, nil)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "c3po: broker: the apply line was not copied: %v\n", err)
+		return
+	}
+	fmt.Fprintln(stderr, "c3po: broker: the apply line is on the clipboard")
 }

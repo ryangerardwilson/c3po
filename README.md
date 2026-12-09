@@ -90,7 +90,7 @@ These are what an agent runs. Each is a request to the broker.
 | `c3po harness commit [-m <message>]` | Commit the Session's worktree on its branch, hooks off |
 | `c3po harness fetch`, `rebase`, `push` | Publish the Session's branch; push is fast-forward only |
 | `c3po harness lease <kind> <name>`, `release` | Take or give back a port range, database, tunnel, or job |
-| `gh` | Read runs and pull requests, and open a pull request for the Session's branch; everything else is refused |
+| `gh` | Read runs and pull requests as the broker's fixed JSON, wait on a run, open a pull request for the Session's branch, and merge a pull request by the operator's promotion rules; the broker composes every flag, and everything else is refused |
 | `c3po harness launcher`, `tesseract <desktop command>` | Stage a change to the live desktop for the operator |
 
 ### Approve a staged change
@@ -100,9 +100,45 @@ A stage prints its sha256. Review the diff in the Session's deploy directory, th
 ```sh
 c3po harness launcher apply --session <id> --expect-hash <sha256>
 c3po harness tesseract apply --session <id> --expect-hash <sha256>
+c3po harness gh apply --session <id> --expect-hash <sha256>
 ```
 
-If the stage changed since you reviewed it, nothing is applied.
+If the stage changed since you reviewed it, nothing is applied. On a desktop the broker also copies the apply line it printed to your clipboard, and never anything the agent wrote.
+
+### gh
+
+An agent names only a verb, a number, and which repository:
+
+| Agent runs | Broker runs |
+|---|---|
+| `gh run list [--limit N]`, `gh pr list [--limit N]`, `gh pr status` | the same, in the Session's worktree |
+| `gh pr view [<n>]` | `gh pr view [<n>] --json` with the broker's fixed fields: number, title, url, state, draft, base, head, head oid, merge state, merge commit, and the check rollup |
+| `gh run view <id>` | `gh run view <id> --json` with id, status, conclusion, head sha, branch, event, workflow, and url |
+| `gh pr checks [<n>]`, `gh pr diff [<n>]` | the same |
+| `gh run watch <id>` | `gh run watch <id> --repo <slug> --exit-status`; the exit code is the run's conclusion |
+| `gh pr merge <n>` | reads the pull request, then `gh pr merge <n> --repo <slug> --<method> --match-head-commit <head oid>` when its checks are green, or stages that line for `c3po harness gh apply` when they are not |
+| `gh pr create --title <t> --body <b>` or `--fill`, with `--draft` and `--base <branch>` | the same, only from the Session's branch |
+
+`-R`/`--repo <owner/name>` may follow a request that names a number. It must be the origin of the Session's worktree or of a repository under `[[task]]`, and the broker passes the origin it read from `git remote get-url origin`. Every other flag, `--json`, `--jq`, `--template`, a merge method, `--admin`, `--auto`, `--delete-branch`, and `--body` among them, is refused, and so are `pr close`, `pr comment`, `api`, and the token commands.
+
+The merge method comes from promotion rules on the `[[task]]` entry:
+
+```toml
+[[task]]
+repo = "~/Work/mono_repo"
+agents = ["claude"]
+
+[[task.promote]]
+base = "next"
+method = "squash"
+
+[[task.promote]]
+base = "main"
+head = "next"
+method = "merge"
+```
+
+A pull request no rule matches is refused. There is no default method. The broker merges only an open, non-draft pull request whose merge state is `CLEAN` and whose checks, at least one, all succeeded, were neutral, or were skipped, then re-reads it and requires `MERGED`.
 
 ### Tools
 

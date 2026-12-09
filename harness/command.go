@@ -125,15 +125,35 @@ the launcher's broker, from inside a Session, and its setup outside
   c3po harness gh <args...>
     what the gh shim in a Session runs: the broker runs the real gh outside
     the sandbox, in this Session's worktree, with the operator's keyring,
-    only for run list [--limit N], run view <run-id>, pr list [--limit N],
-    pr view, pr checks, or pr diff [<number>], and pr status, each a read
-    whose lever is verified, and for pr create --title <text> --body <text>
-    or pr create --fill, each with optional --draft and --base <branch>,
-    only while the worktree's HEAD is this Session's branch, whose lever is
-    reversible. A title or body may hold any punctuation but no newline.
-    Any other command or flag (--repo, -R, --head, --body-file, --web among
-    them), a shell metacharacter, or a request from outside the worktree is
-    refused. Outside a Session this execs the real gh
+    and composes every flag itself. The agent passes only these shapes:
+    run list [--limit N], run view <run-id>, run watch <run-id>, pr list
+    [--limit N], pr view, pr checks, or pr diff [<number>], pr status, and
+    pr merge <number>. -R/--repo <owner/name> may follow a shape with a
+    number, and only names the origin of this Session's worktree or of a
+    repo under [[task]]; the broker passes the origin as git spells it.
+    pr view and run view print the broker's fixed --json fields, and run
+    watch runs with --exit-status, so its exit code is the run's
+    conclusion; each read is verified. pr merge reads the pull request
+    and merges it only when it is open, not a draft, matches a
+    [[task.promote]] rule of that repo, which names the method, is CLEAN,
+    and every check of at least one succeeded, was neutral, or was
+    skipped: it runs gh pr merge --repo <slug> --<method>
+    --match-head-commit <head>, re-reads it as MERGED, and the Step is
+    verified. A pull request no rule matches is refused. When the checks
+    are not green it stages that exact argv in the deploy directory and
+    prints its sha256 and the apply line. pr create --title <text> --body
+    <text> or pr create --fill, each with optional --draft and --base
+    <branch>, runs only while the worktree's HEAD is this Session's branch
+    and is reversible. A title or body may hold any punctuation but no
+    newline. Any other command or flag (--json, --jq, --template, a merge
+    method, --admin, --auto, --delete-branch, --body, --head, --web among
+    them), a shell metacharacter, or a request from outside the worktree
+    is refused. Outside a Session this execs the real gh
+  c3po harness gh apply --session <id> --expect-hash <sha256>
+    the operator, outside every Session, runs the merge that Session
+    staged, with the operator's environment. The hash is the one the stage
+    printed: when the staged argv's sha256 differs, nothing runs. A merge
+    that re-reads as MERGED consumes the stage; a failed one stays staged
   c3po harness launcher
     ask the broker to stage this Session's worktree file
     .config/hypr/launch-chromium-devtools.sh, or [launcher] path in the
@@ -153,11 +173,14 @@ the launcher's broker, from inside a Session, and its setup outside
     operator passes --allow-kernel-gaps
 
 each executed Step names its lever: verified when the broker checked the
-outcome (a merge whose checks passed on the merged result) or ran a fixed
-read-only command (a gh read, tesseract list desktop); reversible for a
+outcome (a merge whose checks passed on the merged result, a gh pr merge
+re-read as MERGED) or ran a fixed read-only command (a gh read or run
+watch, tesseract list desktop); reversible for a
 content-bearing change it did not judge (a commit on the Session's branch,
 a stage, an apply that kept a backup, gh pr create, a merge reversed after
-a failed check)
+a failed check). After a launcher, tesseract, or gh stage the broker copies
+the apply line it printed to the operator's clipboard with wl-copy and the
+operator's WAYLAND_DISPLAY; a failed copy does not fail the stage
 `
 
 // Run is c3po harness.

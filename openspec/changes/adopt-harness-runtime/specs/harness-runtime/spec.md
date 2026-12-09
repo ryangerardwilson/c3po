@@ -576,7 +576,7 @@ Inside a sandbox the skills directory SHALL be read-only. A skill write requeste
 
 ### Requirement: gh runs through the broker
 
-Inside a Session the `gh` on PATH SHALL be a shim that asks the broker with `c3po harness gh <args...>`. The broker SHALL run the real `gh` outside the sandbox, with the operator's environment, so the keyring login is visible and the session marker variables are not, and always in the Session's worktree; it MUST ignore the directory a request names. The broker MUST NOT place `GH_TOKEN` in the session. `~/.config/gh` SHALL be hidden from the sandbox. The broker SHALL run `gh` only for these shapes: `run list` with an optional `--limit N`, `run view <run-id>` where the run id is all digits, `pr list` with an optional `--limit N`, `pr view`, `pr checks`, and `pr diff` each with an optional all-digit number, and `pr status`. An argument MUST NOT hold `!`, `$`, a backquote, `;`, `|`, `&`, `<`, `>`, or a newline, and an argument MUST NOT start with `-` except `--limit` followed by a positive integer. The broker SHALL also run `gh pr create --title <text> --body <text>` or `gh pr create --fill`, either with an optional `--draft` and an optional `--base <branch>`, each flag once, only when `git rev-parse --abbrev-ref HEAD` in the worktree is the Session's own branch; a detached HEAD or any other branch MUST be refused. `--title` and `--body` SHALL each take the next argument, MUST NOT be empty or hold a newline, and MAY hold any other punctuation, since gh runs by exec and not a shell; `--title=<text>` MUST be refused. Every other pr create argument keeps the metacharacter ban, `--base` MUST pass the broker's branch-name check, and `--repo`, `-R`, `--head`, `--body-file`, `--web`, and any other flag MUST be refused. The broker MUST NOT pass `--head`, so gh uses the checked-out Session branch. `pr close`, `pr merge`, and `pr comment` MUST be refused. Any other command MUST be refused without running `gh`, among them `alias`, `gist`, `repo`, `ssh-key`, `api`, `auth token`, `auth login`, `auth logout`, `auth refresh`, `auth switch`, and `-t` or `--show-token`, and so MUST a request made from a directory outside the worktree. Each request SHALL be a run Step. Outside a Session, `c3po harness gh` SHALL exec the real `gh`.
+Inside a Session the `gh` on PATH SHALL be a shim that asks the broker with `c3po harness gh <args...>`. The broker SHALL run the real `gh` outside the sandbox, with the operator's environment, so the keyring login is visible and the session marker variables are not, and always in the Session's worktree; it MUST ignore the directory a request names. The broker MUST NOT place `GH_TOKEN` in the session. `~/.config/gh` SHALL be hidden from the sandbox. The agent names only a verb, a number, and a repository; the broker SHALL compose every flag it passes to `gh` and MUST NOT pass the agent's argv through, except for `pr create`. The agent's request SHALL be one of these shapes: `run list` with an optional `--limit N`, `run view <run-id>`, `run watch <run-id>`, `pr list` with an optional `--limit N`, `pr view`, `pr checks`, and `pr diff` each with an optional number, `pr status`, and `pr merge <number>`, where a number or run id is all digits. `-R <owner/name>` or `--repo <owner/name>`, once, MAY follow `run view`, `run watch`, `pr view`, `pr checks`, `pr diff`, and `pr merge`, and then a number MUST be given, since a branch-relative form means nothing in another checkout. The slug MUST equal, ignoring case, the origin of the Session's worktree or of a repo listed under `[[task]]` in the harness config, each derived by `git remote get-url origin`; the broker SHALL pass that origin as git spells it, never the agent's string, and MUST refuse any other slug without running `gh`. An argument MUST NOT hold `!`, `$`, a backquote, `;`, `|`, `&`, `<`, `>`, or a newline, and an argument MUST NOT start with `-` except `--limit` followed by a positive integer and `-R` or `--repo` followed by a slug; `--json`, `--jq`, `--template`, `--squash`, `--merge`, `--rebase`, `--admin`, `--auto`, `--delete-branch`, `--body`, `--match-head-commit`, and every other flag MUST be refused. `pr view` SHALL run with `--json number,title,url,state,isDraft,baseRefName,headRefName,headRefOid,mergeStateStatus,mergeCommit,statusCheckRollup` and `run view` with `--json databaseId,status,conclusion,headSha,headBranch,event,workflowName,url`, field lists the broker owns, so each prints JSON and not gh's text. `run watch <id>` SHALL run `gh run watch <id> --repo <slug> --exit-status`, with the worktree's origin when no slug is given, and SHALL return once, when the run finishes, with the run's conclusion as its exit status. `pr merge <number>` SHALL first read the pull request with `gh pr view <number> --repo <slug> --json` and the fixed fields, with the worktree's origin when no slug is given. It MUST be refused, merging nothing, when the pull request is not open, is a draft, or matches no promotion rule of a `[[task]]` entry whose origin is the slug; the refusal SHALL name the harness config. A promotion rule is a `[[task.promote]]` entry with `base`, an optional `head`, and `method` `squash`, `merge`, or `rebase`; a rule naming the head wins over one naming only the base, there is no default method, and the config MUST be refused at load when a rule has no base, a branch that is not one plain name, another method, or the same base and head as an earlier rule. When `mergeStateStatus` is `CLEAN` and the check rollup has at least one entry and every entry concluded `SUCCESS`, `NEUTRAL`, or `SKIPPED`, the broker SHALL run `gh pr merge <number> --repo <slug> --<method> --match-head-commit <headRefOid>`, SHALL re-read the pull request, and SHALL require `state` `MERGED`; the Step SHALL record the merge commit oid in a Check `merged`. Otherwise the broker MUST NOT merge: it SHALL write that exact argv as JSON as the one pending gh command in the Session's deploy directory, replacing any earlier one, and SHALL print `staged gh <argv>, sha256 <hex>; operator applies with: c3po harness gh apply --session <id> --expect-hash <hex>`, where `<hex>` is the SHA-256 of the staged file. Outside every Session, `c3po harness gh apply --session <id> --expect-hash <hex>` SHALL refuse, running nothing and leaving the stage pending, when the flag is missing, is not 64 lowercase hex digits, or differs from the staged file's hash, or when the staged argv is not a merge of that composed shape; otherwise it SHALL print the command, run it with the operator's environment, re-read the pull request, and consume the stage only when it is `MERGED`. Inside a Session the apply MUST be refused. The broker SHALL also run `gh pr create --title <text> --body <text>` or `gh pr create --fill`, either with an optional `--draft` and an optional `--base <branch>`, each flag once, only when `git rev-parse --abbrev-ref HEAD` in the worktree is the Session's own branch; a detached HEAD or any other branch MUST be refused. `--title` and `--body` SHALL each take the next argument, MUST NOT be empty or hold a newline, and MAY hold any other punctuation, since gh runs by exec and not a shell; `--title=<text>` MUST be refused. Every other pr create argument keeps the metacharacter ban, `--base` MUST pass the broker's branch-name check, and `--repo`, `-R`, `--head`, `--body-file`, `--web`, and any other flag MUST be refused. The broker MUST NOT pass `--head`, so gh uses the checked-out Session branch. `pr close` and `pr comment` MUST be refused. Any other command MUST be refused without running `gh`, among them `alias`, `gist`, `repo`, `ssh-key`, `api`, `auth token`, `auth login`, `auth logout`, `auth refresh`, `auth switch`, and `-t` or `--show-token`, and so MUST a request made from a directory outside the worktree. Each request, stage, and apply SHALL be a run Step. Outside a Session, `c3po harness gh` SHALL exec the real `gh`.
 
 #### Scenario: A session lists workflow runs through the broker
 
@@ -622,6 +622,62 @@ Inside a Session the `gh` on PATH SHALL be a shim that asks the broker with `c3p
 - **THEN** the broker MUST refuse it
 - **AND** `gh` MUST NOT be executed
 
+#### Scenario: A merge flag from the agent is refused
+
+- **WHEN** a Session runs `gh pr merge 12 --squash`, `--admin`, `--auto`, `--delete-branch`, or `--body <text>`, or `gh pr view 12 --json title`
+- **THEN** the broker MUST refuse the command
+- **AND** `gh` MUST NOT be executed
+
+#### Scenario: A green pull request merges by the promotion rule
+
+- **GIVEN** a `[[task]]` entry whose origin is `Owner/Mono` with the rules base `next` squash, and base `main` from head `next` merge
+- **AND** pull request 12 on `Owner/Mono` is open, not a draft, from `next` into `main`, `CLEAN`, and every check succeeded
+- **WHEN** a Session runs `gh pr merge 12 -R owner/mono`
+- **THEN** the broker SHALL run `gh pr merge 12 --repo Owner/Mono --merge --match-head-commit <head oid>`
+- **AND** its run Step SHALL have a Check `merged`, `passed`, with the merge commit oid, and a Check `lever`, `passed`, `verified`
+
+#### Scenario: A pull request no rule matches is refused
+
+- **GIVEN** pull request 13 on `Owner/Mono` from `feature` into `main`
+- **WHEN** a Session runs `gh pr merge 13 -R Owner/Mono`
+- **THEN** the broker MUST refuse it, naming the harness config
+- **AND** `gh pr merge` MUST NOT be executed
+
+#### Scenario: A repository outside the config is refused
+
+- **WHEN** a Session runs `gh pr merge 12 -R other/repo` and `other/repo` is neither its worktree's origin nor a `[[task]]` repo's
+- **THEN** the broker MUST refuse it
+- **AND** `gh` MUST NOT be executed
+
+#### Scenario: A pull request whose checks are not green is staged
+
+- **GIVEN** pull request 14 on `Owner/Mono` from `next` into `main` whose merge state is `BLOCKED` or whose check is pending
+- **WHEN** a Session runs `gh pr merge 14 -R Owner/Mono`
+- **THEN** the broker MUST NOT merge it
+- **AND** the Session's deploy directory SHALL hold `["pr","merge","14","--repo","Owner/Mono","--merge","--match-head-commit","<head oid>"]`
+- **AND** the command SHALL print `staged gh pr merge 14 --repo Owner/Mono --merge --match-head-commit <head oid>, sha256 <hex>; operator applies with: c3po harness gh apply --session <id> --expect-hash <hex>`
+- **AND** its run Step SHALL have a Check `lever`, `passed`, `reversible`
+
+#### Scenario: The operator applies the staged merge
+
+- **GIVEN** a Session that staged a merge and printed hash H
+- **WHEN** the operator runs `c3po harness gh apply --session <id> --expect-hash H` outside every Session
+- **THEN** the staged argv SHALL run with the operator's environment
+- **AND** the stage SHALL be consumed once the pull request re-reads as `MERGED`
+- **AND** with any other hash, or inside a Session, nothing SHALL run
+
+#### Scenario: A read prints the broker's fields
+
+- **WHEN** a Session runs `gh pr view 7` or `gh run view 9 -R Owner/Mono`
+- **THEN** the broker SHALL run `gh pr view 7 --json <the fixed pull request fields>` or `gh run view 9 --repo Owner/Mono --json <the fixed run fields>`
+- **AND** its run Step SHALL have a Check `lever`, `passed`, `verified`
+
+#### Scenario: A session waits for a run
+
+- **WHEN** a Session runs `gh run watch 9`
+- **THEN** the broker SHALL run `gh run watch 9 --repo <the worktree's origin> --exit-status`
+- **AND** the request SHALL exit with that command's exit status
+
 #### Scenario: The saved gh login is not readable
 
 - **GIVEN** `~/.config/gh/hosts.yml` exists
@@ -653,7 +709,7 @@ Before an agent starts, the launcher SHALL ask Landlock what this kernel cannot 
 
 ### Requirement: Every broker operation names its lever
 
-An operation the broker executes for a Session SHALL name its lever: `verified`, when the broker checked the outcome or the effect is a fixed read-only command, or `reversible`, when it is a content-bearing change the broker did not judge and that can be undone. Matching a fixed rule before running is a refusal check and SHALL NOT by itself make an operation `verified`. An operation with no lever is not executed; it is staged for the operator. The executed Step SHALL carry a Check named `lever` with result `passed` and detail exactly `verified` or `reversible`: a merge whose checks passed on the merged result, a gh read on the allowlist, and `tesseract list desktop` are `verified`; a commit on the Session's branch, including nothing to commit, a merge whose checks failed and that was reversed, a launcher or tesseract stage, a launcher or tesseract apply that kept a backup, and `gh pr create` are `reversible`. A refused Step keeps its one refused Check. The store's Check results stay `allowed`, `refused`, `passed`, and `failed`, and Step outcomes stay `refused` and `executed`. A new broker operation that names neither lever MUST be staged rather than executed.
+An operation the broker executes for a Session SHALL name its lever: `verified`, when the broker checked the outcome or the effect is a fixed read-only command, or `reversible`, when it is a content-bearing change the broker did not judge and that can be undone. Matching a fixed rule before running is a refusal check and SHALL NOT by itself make an operation `verified`. An operation with no lever is not executed; it is staged for the operator. The executed Step SHALL carry a Check named `lever` with result `passed` and detail exactly `verified` or `reversible`: a merge whose checks passed on the merged result, a `gh pr merge` or `c3po harness gh apply` that re-read the pull request, a gh read on the allowlist, `gh run watch`, and `tesseract list desktop` are `verified`; a commit on the Session's branch, including nothing to commit, a merge whose checks failed and that was reversed, a launcher, tesseract, or gh stage, a launcher or tesseract apply that kept a backup, and `gh pr create` are `reversible`. A refused Step keeps its one refused Check. The store's Check results stay `allowed`, `refused`, `passed`, and `failed`, and Step outcomes stay `refused` and `executed`. A new broker operation that names neither lever MUST be staged rather than executed.
 
 #### Scenario: A gh run names its lever
 
@@ -669,6 +725,23 @@ An operation the broker executes for a Session SHALL name its lever: `verified`,
 
 - **WHEN** a Session runs `c3po harness launcher` or `tesseract apply desktop`
 - **THEN** its run Step SHALL have a Check `lever`, `passed`, `reversible`
+
+### Requirement: The broker copies a stage's apply line to the operator's clipboard
+
+After a launcher, tesseract, or gh stage, the broker SHALL run `wl-copy` outside the sandbox, with the operator's environment and so its `WAYLAND_DISPLAY`, and SHALL put on the clipboard only the apply line it printed, `c3po harness <launcher|tesseract|gh> apply --session <id> --expect-hash <hex>`, never text the agent wrote. It SHALL say on stderr whether the line was copied. Without a `WAYLAND_DISPLAY` it SHALL copy nothing and say nothing. A failed copy MUST NOT fail the stage, and the stage's stdout SHALL be unchanged. `c3po clippy` inside a Session SHALL still be unable to reach the clipboard, since the Wayland socket stays hidden.
+
+#### Scenario: A stage puts its apply line on the clipboard
+
+- **GIVEN** a broker whose environment has `WAYLAND_DISPLAY`
+- **WHEN** a Session stages a merge with `gh pr merge`
+- **THEN** `wl-copy` SHALL receive exactly `c3po harness gh apply --session <id> --expect-hash <hex>` on stdin
+
+#### Scenario: A failed copy does not fail the stage
+
+- **GIVEN** a `wl-copy` that exits 1
+- **WHEN** a Session runs `tesseract apply desktop`
+- **THEN** the stage SHALL succeed
+- **AND** stderr SHALL say the apply line was not copied
 
 ### Requirement: The broker commits and merges with hooks off
 

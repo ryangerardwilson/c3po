@@ -52,8 +52,8 @@ func launcherCommand(args []string, stdout, stderr io.Writer) int {
 // bytes, a unified diff against the live script, and a backup of the live
 // script go in the Session's deploy directory, and the live script is not
 // written. It prints the SHA-256 of the staged bytes, which the apply must
-// be given. The source must be a
-// regular file reached without a symlink; any other request is refused and
+// be given, and copies the apply line to the operator's clipboard. The
+// source must be a regular file reached without a symlink; any other request is refused and
 // nothing is written. The request is recorded as a run Step whose lever is
 // reversible.
 func (b *Broker) launcher(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
@@ -104,7 +104,9 @@ func (b *Broker) launcher(s *Session, req brokerwire.Request, stdout, stderr io.
 		fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
 	}
 	hash := stageHash(body)
-	fmt.Fprintf(stdout, "staged %s, sha256 %s; operator applies with: c3po harness launcher apply --session %s --expect-hash %s\n", pending, hash, s.ID, hash)
+	apply := fmt.Sprintf("c3po harness launcher apply --session %s --expect-hash %s", s.ID, hash)
+	fmt.Fprintf(stdout, "staged %s, sha256 %s; operator applies with: %s\n", pending, hash, apply)
+	b.copyApplyLine(apply, stderr)
 	return 0
 }
 
