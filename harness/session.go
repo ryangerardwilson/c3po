@@ -122,6 +122,9 @@ func (b *Broker) open(o openSpec) (*Session, error) {
 	} else if _, err := git(s.Repo, "worktree", "add", "--quiet", "-b", s.Branch, s.Worktree, s.Base); err != nil {
 		return nil, err
 	}
+	if err := writeSessionHook(s.Worktree); err != nil {
+		return nil, err
+	}
 	if o.Adopt != "" {
 		reopened, err := reopenSession(s)
 		if err != nil {
@@ -136,6 +139,9 @@ func (b *Broker) open(o openSpec) (*Session, error) {
 			if err := s.makeDirs(); err != nil {
 				return nil, err
 			}
+			if err := recordSessionHook(s); err != nil {
+				return nil, err
+			}
 			return s, nil
 		}
 	}
@@ -145,7 +151,10 @@ func (b *Broker) open(o openSpec) (*Session, error) {
 			return nil, err
 		}
 	}
-	return s, insertSession(s)
+	if err := insertSession(s); err != nil {
+		return nil, err
+	}
+	return s, recordSessionHook(s)
 }
 
 // adopt points s at an existing harness worktree instead of a new one.
