@@ -160,6 +160,14 @@ func TestShimsRouteBareNamesToTheLauncher(t *testing.T) {
 	if _, err := agentBinary("claude", dir); err == nil {
 		t.Fatal("resolved the agent to its own shim")
 	}
+	wrap := t.TempDir()
+	if err := os.WriteFile(filepath.Join(wrap, "claude"), []byte("#!/bin/bash\nexec omarchy-agent-account-exec claude \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin, err = agentBinary("claude", wrap+":"+real)
+	if err != nil || bin != filepath.Join(real, "claude") {
+		t.Fatalf("resolved the account wrapper %s %v", bin, err)
+	}
 }
 
 // Task 4.1: each agent has a binary, state, locked settings, credential

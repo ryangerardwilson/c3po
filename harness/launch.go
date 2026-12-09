@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,11 @@ type Launcher struct {
 // exit status is the agent's.
 func (l Launcher) Launch(agent string, args []string) int {
 	if sock := brokerwire.Socket(); sock != "" && os.Getenv(brokerwire.SessionEnv) != "" {
+		if agent == "grok" {
+			if _, resume, _ := grokResumeFlag(args); resume {
+				return l.execAgent(agent, args)
+			}
+		}
 		req := brokerwire.Request{Op: "spawn", Args: append([]string{agent, "--"}, args...), Dir: l.Dir}
 		code, err := brokerwire.Call(sock, req, l.Stdout, l.Stderr)
 		if err != nil {
@@ -150,7 +156,7 @@ func agentBinary(name, path string) (string, error) {
 	for _, dir := range filepath.SplitList(path) {
 		candidate := filepath.Join(dir, name)
 		info, err := os.Stat(candidate)
-		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 || isShim(candidate) {
+		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 || isShim(candidate) || isAccountWrapper(candidate) {
 			continue
 		}
 		return candidate, nil
@@ -167,6 +173,47 @@ func isShim(path string) bool {
 	head := make([]byte, 256)
 	n, _ := io.ReadFull(f, head)
 	return bytes.Contains(head[:n], []byte(shimMarker))
+}
+
+// isAccountWrapper reports whether path is an Omarchy account dispatcher.
+// It looks the name up on PATH again, so resolving the agent to it
+// re-enters the session shim and nests a session on every start.
+func isAccountWrapper(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(f, head)
+	return bytes.Contains(head[:n], []byte("omarchy-agent-account-exec"))
+}
+
+// execAgent runs the real agent in this process's session. A Grok resume
+// from inside a session is Grok restarting itself, not a child session.
+func (l Launcher) execAgent(agent string, args []string) int {
+	home := ""
+	var cfg Config
+	if l.Broker != nil {
+		home = l.Broker.Host.Home
+		cfg = l.Broker.Config
+	}
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	p, ok := cfg.Profile(agent, home)
+	if !ok {
+		fmt.Fprintf(l.Stderr, "c3po: unknown agent %q\n", agent)
+		return 2
+	}
+	bin, err := agentBinary(p.Binary, os.Getenv("PATH"))
+	if err != nil {
+		fmt.Fprintln(l.Stderr, "c3po:", err)
+		return 127
+	}
+	cmd := exec.Command(bin, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = l.Stdin, l.Stdout, l.Stderr
+	return exitCode(cmd.Run())
 }
 
 // LauncherHelp is the help for c3po claude, codex, and grok.

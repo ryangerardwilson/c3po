@@ -83,3 +83,20 @@ func TestGrokResumeRefusesASessionOutsideTheHarness(t *testing.T) {
 		t.Fatal("a session in the main checkout was accepted")
 	}
 }
+
+func TestGrokResumeInsideASessionDoesNotSpawn(t *testing.T) {
+	w := newWorld(t)
+	t.Setenv("C3PO_SESSION", "already")
+	t.Setenv("C3PO_BROKER", "/no/such/socket")
+	script := filepath.Join(t.TempDir(), "grok")
+	writeFile(t, script, "#!/bin/sh\necho ran \"$@\"\n")
+	if err := os.Chmod(script, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	w.broker.Config.Agents["grok"] = agentConfig{Binary: script}
+	var out, errb bytes.Buffer
+	l := Launcher{Broker: w.broker, Dir: w.repo, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb}
+	if code := l.Launch("grok", []string{"--resume", "28a65e78"}); code != 0 || strings.TrimSpace(out.String()) != "ran --resume 28a65e78" {
+		t.Fatalf("exit %d out %q err %s", code, out.String(), errb.String())
+	}
+}
