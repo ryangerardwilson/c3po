@@ -111,6 +111,8 @@ func (b *Broker) handler(s *Session) brokerwire.Handler {
 			return b.inbox(s, req, stdout, stderr)
 		case "read":
 			return b.read(s, req, stdout, stderr)
+		case "watch":
+			return b.watch(s, req, stdout, stderr)
 		case "reply":
 			return b.reply(s, req, stdout, stderr)
 		case "tasks":

@@ -168,7 +168,7 @@ func TestTheLauncherPrintsWhoAndGivesThePrompt(t *testing.T) {
 		t.Fatalf("agent argv %q, want %q", out.String(), want)
 	}
 	for _, fact := range []string{"reaches only your own subagents", "c3po harness send <session> <position> report|task|ask",
-		"A task is not answered by the pane it names", "An ask is how you get that pane's own answer", "c3po harness reply <id>",
+		"A task is not answered by the pane it names", "An ask is how you get that pane's own answer", "c3po harness watch <id>", "c3po harness reply <id>",
 		"c3po harness tasks", "an ask to root is refused", "Root cannot be messaged", "only when the operator says jfdi", "c3po harness intervene"} {
 		if !strings.Contains(agentPrompt, fact) {
 			t.Fatalf("the prompt lacks %q", fact)

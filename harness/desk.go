@@ -3,8 +3,12 @@ package harness
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -50,7 +54,7 @@ type tesseractDesk struct {
 }
 
 func (d tesseractDesk) run(args ...string) (string, error) {
-	bin, err := agentBinary("tesseract", envValue(d.env, "PATH"))
+	bin, err := tesseractBinary(envValue(d.env, "PATH"))
 	if err != nil {
 		return "", err
 	}
@@ -66,6 +70,37 @@ func (d tesseractDesk) run(args ...string) (string, error) {
 		return "", fmt.Errorf("tesseract %s: %s", strings.Join(args, " "), msg)
 	}
 	return strings.TrimSpace(stdout.String()), nil
+}
+
+// tesseractVersion is the first line of `tesseract version` from this
+// repository's binary. The OCR program of the same name exits with usage.
+var tesseractVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][^\s]*)?$`)
+
+// tesseractBinary is this repository's tesseract, not the OCR program that
+// shares the name and often sits earlier on PATH. A candidate qualifies
+// when `tesseract version` prints a plain version. Shims and account
+// wrappers are skipped, as they are for the agents.
+func tesseractBinary(path string) (string, error) {
+	for _, dir := range filepath.SplitList(path) {
+		candidate := filepath.Join(dir, "tesseract")
+		info, err := os.Stat(candidate)
+		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 || isShim(candidate) || isAccountWrapper(candidate) {
+			continue
+		}
+		if tesseractApp(candidate) {
+			return candidate, nil
+		}
+	}
+	return "", errors.New("tesseract is not on PATH outside the c3po shims")
+}
+
+func tesseractApp(path string) bool {
+	cmd := exec.Command(path, "version")
+	out, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	return tesseractVersion.MatchString(strings.TrimSpace(string(out)))
 }
 
 func (d tesseractDesk) PaneOwner(pane string) (string, error) {

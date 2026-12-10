@@ -210,7 +210,7 @@ the launcher's broker, from inside a Session, and its setup outside
     peer asks tesseract which peer owns its pane again before it sends or
     reads its inbox, so a session the operator manages after the agent
     started sends without a restart (inside a Session)
-  c3po harness inbox | read <message-id>
+  c3po harness inbox | read <message-id> | watch <message-id>
     list the messages to this Session's peer, or print one and mark it
     read (inside the peer's own Session)
   c3po harness reply <ask-id> [--body <text>]

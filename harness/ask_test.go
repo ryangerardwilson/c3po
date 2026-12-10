@@ -128,6 +128,35 @@ func TestTheAskedPeerAnswersOnce(t *testing.T) {
 	}
 }
 
+// The asker waits for the answer and gets the report in the same turn.
+func TestWatchPrintsTheAnswerWhenItArrives(t *testing.T) {
+	w, abc, _, xyz, _ := askWorld(t)
+	id := w.sendAsk(abc, "what time is it?")
+	prevEvery, prevLimit := watchEvery, watchLimit
+	watchEvery = 15 * time.Millisecond
+	watchLimit = 2 * time.Second
+	t.Cleanup(func() {
+		watchEvery, watchLimit = prevEvery, prevLimit
+	})
+	type result struct {
+		out, errs string
+		code      int
+	}
+	ch := make(chan result, 1)
+	go func() {
+		out, errs, code := w.ask(abc, "", "watch", id)
+		ch <- result{out, errs, code}
+	}()
+	time.Sleep(40 * time.Millisecond)
+	if _, errs, code := w.ask(xyz, "12:18 IST", "reply", id); code != 0 {
+		t.Fatalf("reply: %d %s", code, errs)
+	}
+	got := <-ch
+	if got.code != 0 || !strings.Contains(got.out, "12:18 IST") || !strings.Contains(got.out, "in reply to "+id) {
+		t.Fatalf("watch %d %q %s", got.code, got.out, got.errs)
+	}
+}
+
 // When tesseract cannot reach the conversation the border shows the line
 // and the ask waits in the inbox.
 func TestAnAskFallsBackToTheBorder(t *testing.T) {

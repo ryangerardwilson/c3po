@@ -99,7 +99,10 @@ func (b *Broker) launchPeer(pane, self string, stderr io.Writer) (string, string
 		return "", "it started outside tmux, so it has no pane; the operator starts the agent again in a pane of a managed session", nil
 	}
 	peer, err := b.desk().PaneOwner(pane)
-	if err != nil || peer == "" {
+	if err != nil {
+		return "", fmt.Sprintf("pane %s: %s; the operator checks that the tesseract on PATH is this harness, not another program of the same name", pane, err), nil
+	}
+	if peer == "" {
 		return "", fmt.Sprintf("pane %s is not in a managed session; the operator runs tesseract manage session <name> for the tmux session that holds it", pane), nil
 	}
 	if n, err := countWhere("harness_peer", "id = "+q(peer)+" AND kind = 'harnessed' AND closed_at IS NULL"); err != nil {

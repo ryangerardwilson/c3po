@@ -359,6 +359,62 @@ func (b *Broker) inbox(s *Session, req brokerwire.Request, stdout, stderr io.Wri
 	return 0
 }
 
+// watchEvery and watchLimit are how often and how long watch looks for the
+// reply report. Tests shorten them.
+var (
+	watchEvery = 200 * time.Millisecond
+	watchLimit = 10 * time.Minute
+)
+
+// watch waits until a report answering message id is in this Session's
+// inbox, prints it, and marks it read. The sender runs it after an ask so
+// the operator hears the answer in the same turn.
+func (b *Broker) watch(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
+	peer := b.inboxOwner(s, stderr)
+	if peer == "" {
+		return 1
+	}
+	id := 0
+	if len(req.Args) == 1 {
+		id, _ = strconv.Atoi(req.Args[0])
+	}
+	if id < 1 {
+		fmt.Fprintln(stderr, "usage: c3po harness watch <message-id>")
+		return 2
+	}
+	n, err := countWhere("harness_message", "id = "+itoa(id)+" AND from_session_id = "+q(s.ID))
+	if err != nil {
+		fmt.Fprintln(stderr, "c3po:", err)
+		return 1
+	}
+	if n == 0 {
+		fmt.Fprintf(stderr, "c3po: message %d was not sent by this session\n", id)
+		return 1
+	}
+	deadline := time.Now().Add(watchLimit)
+	for {
+		rows, err := inboxRows(peer, " AND m.reply_to_id = "+itoa(id)+" AND m.kind = 'report'")
+		if err != nil {
+			fmt.Fprintln(stderr, "c3po:", err)
+			return 1
+		}
+		if len(rows) > 0 {
+			r := rows[0]
+			fmt.Fprintf(stdout, "%s %d from %s, sent %s\n", r.Kind, r.ID, b.senderAddress(r.From), time.Unix(r.SentAt, 0).Format(time.RFC3339))
+			fmt.Fprintf(stdout, "in reply to %d\n\n%s\n", r.ReplyTo, strings.TrimRight(r.Body, "\n"))
+			if err := sqlxdb.Exec(fmt.Sprintf("UPDATE harness_receipt SET read_at = %d WHERE message_id = %d AND read_at IS NULL", now(), r.ID)); err != nil {
+				fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
+			}
+			return 0
+		}
+		if !time.Now().Before(deadline) {
+			fmt.Fprintf(stderr, "c3po: message %d has no answer yet\n", id)
+			return 1
+		}
+		time.Sleep(watchEvery)
+	}
+}
+
 // read prints one message to the Session's peer and marks it read.
 func (b *Broker) read(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
 	peer := b.inboxOwner(s, stderr)
