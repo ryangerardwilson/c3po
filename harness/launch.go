@@ -57,7 +57,8 @@ func stripAllowKernelGaps(args []string) ([]string, bool) {
 // Launch starts agent with args unchanged but for --allow-kernel-gaps.
 // Inside a Session it asks the broker for a child instead. Outside, it
 // refuses a kernel with Landlock gaps unless the operator passed
-// --allow-kernel-gaps, then opens a Session, starts the broker on its
+// --allow-kernel-gaps, then opens a Session, sweeps defunct harness
+// directories, starts the broker on its
 // socket, runs the agent confined in the Session's worktree with its
 // credentials, and on exit reconciles and closes the Session. The exit
 // status is the agent's.
@@ -117,6 +118,7 @@ func (l Launcher) Launch(agent string, args []string) int {
 		return 1
 	}
 	fmt.Fprintln(l.Stderr, b.identity(s, why))
+	b.sweep(l.Stderr)
 	if p.Name == "grok" {
 		if err := trustGrokFolder(b.Host.Home, s.Worktree); err != nil {
 			fmt.Fprintln(l.Stderr, "c3po: folder trust:", err)

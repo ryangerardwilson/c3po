@@ -77,6 +77,8 @@ c3po grok [args...]
 
 Arguments go to the agent unchanged. `c3po grok --resume` reopens that Grok session's worktree. When the agent exits, c3po runs the configured checks, reports bypasses, and closes the Session. The agent's work stays on the branch `c3po/<session-id>` for you to merge.
 
+When an agent starts, c3po removes what ended and went unused for 30 days under `~/.local/state/c3po/harness`: an ended Session's scratch and build directories, its worktree through `git worktree remove` (never forced, so a worktree with uncommitted work stays) and then its directory, ended root runs, and finished task logs. Open Sessions and their directories are never touched, and the branch stays.
+
 ### Inside a Session
 
 These are what an agent runs. Each is a request to the broker.
