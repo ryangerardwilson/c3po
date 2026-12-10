@@ -1,0 +1,106 @@
+package harness
+
+import (
+	"bytes"
+	"fmt"
+	"os/exec"
+	"strconv"
+	"strings"
+)
+
+// Desk is every question c3po asks tesseract, which owns the layout. c3po
+// never runs tmux and never reads tesseract's sqlite; tesseract never reads
+// c3po's. The broker asks from outside every sandbox.
+type Desk interface {
+	// PaneOwner is the peer id tesseract stamped on a tmux pane of a
+	// managed session, or an error.
+	PaneOwner(pane string) (string, error)
+	// Resolve is the peer id at position, 1 being the leftmost, in the
+	// managed session, read from tmux's live order now.
+	Resolve(session string, position int) (string, error)
+	// Locate is the peer's live address, "abc 3".
+	Locate(peer string) (string, error)
+	// Notice shows line on the peer's pane once its agent is idle. It
+	// never types into the pane.
+	Notice(peer, line string) error
+	// MarkRequest marks the peer's pane with a pending root request; an
+	// empty line clears the mark.
+	MarkRequest(peer, line string) error
+	// FreeRootPane is a root peer whose pane is idle, after adding a pane
+	// to the root session when none is.
+	FreeRootPane() (string, error)
+	// StartRoot runs argv in the root peer's pane, which looks like mode.
+	StartRoot(peer, mode string, argv []string) error
+	// EndRoot gives the root peer's pane back its free look.
+	EndRoot(peer string) error
+}
+
+// tesseractDesk runs the tesseract on the operator's PATH, skipping the
+// Session shims, with the operator's environment.
+type tesseractDesk struct {
+	env []string
+}
+
+func (d tesseractDesk) run(args ...string) (string, error) {
+	bin, err := agentBinary("tesseract", envValue(d.env, "PATH"))
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.Command(bin, args...)
+	cmd.Env = d.env
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return "", fmt.Errorf("tesseract %s: %s", strings.Join(args, " "), msg)
+	}
+	return strings.TrimSpace(stdout.String()), nil
+}
+
+func (d tesseractDesk) PaneOwner(pane string) (string, error) {
+	return d.run("resolve", "pane", pane)
+}
+
+func (d tesseractDesk) Resolve(session string, position int) (string, error) {
+	return d.run("resolve", "peer", session, strconv.Itoa(position))
+}
+
+func (d tesseractDesk) Locate(peer string) (string, error) {
+	return d.run("locate", "peer", peer)
+}
+
+func (d tesseractDesk) Notice(peer, line string) error {
+	_, err := d.run("notice", "peer", peer, line)
+	return err
+}
+
+func (d tesseractDesk) MarkRequest(peer, line string) error {
+	_, err := d.run("mark", "request", peer, line)
+	return err
+}
+
+func (d tesseractDesk) FreeRootPane() (string, error) {
+	return d.run("free", "root", "pane")
+}
+
+func (d tesseractDesk) StartRoot(peer, mode string, argv []string) error {
+	_, err := d.run(append([]string{"start", "root", peer, mode, "--"}, argv...)...)
+	return err
+}
+
+func (d tesseractDesk) EndRoot(peer string) error {
+	_, err := d.run("end", "root", peer)
+	return err
+}
+
+// desk is the broker's Desk: Broker.Desk when a test set one, else
+// tesseract with the operator's environment.
+func (b *Broker) desk() Desk {
+	if b.Desk != nil {
+		return b.Desk
+	}
+	return tesseractDesk{env: operatorEnv(b.Env)}
+}

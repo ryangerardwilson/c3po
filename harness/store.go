@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ryangerardwilson/c3po/internal/sqlxdb"
+	"github.com/ryangerardwilson/c3po/internal/version"
 )
 
 // The broker's rows live in c3po's sqlite (migration harness-records). Each
@@ -29,15 +30,32 @@ type Guard struct {
 	FailureClass     string
 	Evidence         string
 	RemovalCondition string
+	// RequestID is the intervention that added or changed the guard, or 0.
+	RequestID int
 }
 
 var now = func() int64 { return time.Now().Unix() }
 
 func q(s string) string { return sqlxdb.Quote(s) }
 
+// qOrNull quotes s, or is NULL for "".
+func qOrNull(s string) string {
+	if s == "" {
+		return "NULL"
+	}
+	return q(s)
+}
+
 // recordStep writes a Step and its Checks in one transaction. A refused Step
 // has exactly one Check, refused; the schema refuses anything else.
 func recordStep(session, action, outcome, detail string, checks []Check) error {
+	return sqlxdb.Exec(strings.TrimSuffix(stepSQL(session, action, outcome, detail, checks), ";\n"))
+}
+
+// stepSQL is the statements that write a Step and its Checks, for a caller
+// that writes more rows in the same transaction. The Step is the Session's
+// latest.
+func stepSQL(session, action, outcome, detail string, checks []Check) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "INSERT INTO harness_step(session_id, action, attempted_at, outcome, detail) VALUES (%s, %s, %d, %s, %s);\n",
 		q(session), q(action), now(), q(outcome), q(detail))
@@ -50,7 +68,7 @@ func recordStep(session, action, outcome, detail string, checks []Check) error {
 			"VALUES (%s, (SELECT MAX(id) FROM harness_step WHERE session_id = %s), %s, %s, %s, %s);\n",
 			q(session), q(session), q(c.Name), q(c.Result), q(c.Detail), ref)
 	}
-	return sqlxdb.Exec(strings.TrimSuffix(b.String(), ";\n"))
+	return b.String()
 }
 
 // refuseStep records a Step the broker refused, with its one refused Check.
@@ -64,8 +82,12 @@ func RecordGuard(g Guard) error {
 	if strings.TrimSpace(g.Evidence) == "" || strings.TrimSpace(g.RemovalCondition) == "" {
 		return fmt.Errorf("guard %q: a guard needs evidence and a removal condition", g.Name)
 	}
-	return sqlxdb.Exec(fmt.Sprintf("INSERT INTO harness_guard(name, kind, failure_class, evidence, removal_condition) VALUES (%s, %s, %s, %s, %s)",
-		q(g.Name), q(g.Kind), q(g.FailureClass), q(g.Evidence), q(g.RemovalCondition)))
+	request := "NULL"
+	if g.RequestID != 0 {
+		request = itoa(g.RequestID)
+	}
+	return sqlxdb.Exec(fmt.Sprintf("INSERT INTO harness_guard(name, kind, failure_class, evidence, removal_condition, request_id) VALUES (%s, %s, %s, %s, %s, %s)",
+		q(g.Name), q(g.Kind), q(g.FailureClass), q(g.Evidence), q(g.RemovalCondition), request))
 }
 
 // insertTask records a Task. requestedBy is the Session that asked for it
@@ -80,14 +102,10 @@ func insertTask(id, repo, requestedBy string) error {
 }
 
 func insertSession(s *Session) error {
-	parent := "NULL"
-	if s.ParentID != "" {
-		parent = q(s.ParentID)
-	}
 	return sqlxdb.Exec(fmt.Sprintf("INSERT INTO harness_session(id, task_id, agent, parent_id, repo, worktree, branch, base, "+
-		"scratch_dir, build_dir, tmux_pane, started_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %d)",
-		q(s.ID), q(s.TaskID), q(s.Agent), parent, q(s.Repo), q(s.Worktree), q(s.Branch), q(s.Base),
-		q(s.Scratch), q(s.Build), q(s.Pane), now()))
+		"scratch_dir, build_dir, tmux_pane, started_at, peer_id, harness_version) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %d, %s, %s)",
+		q(s.ID), q(s.TaskID), q(s.Agent), qOrNull(s.ParentID), q(s.Repo), q(s.Worktree), q(s.Branch), q(s.Base),
+		q(s.Scratch), q(s.Build), q(s.Pane), now(), qOrNull(s.PeerID), q(version.String())))
 }
 
 // reopenSession continues the ended Session that already owns s.Worktree.
@@ -106,9 +124,9 @@ func reopenSession(s *Session) (bool, error) {
 	}
 	s.ID, s.TaskID = rows[0].ID, rows[0].TaskID
 	t := now()
-	err := sqlxdb.Exec(fmt.Sprintf("UPDATE harness_session SET ended_at = NULL, started_at = %d, tmux_pane = %s, agent = %s, branch = %s, base = %s WHERE id = %s;\n"+
+	err := sqlxdb.Exec(fmt.Sprintf("UPDATE harness_session SET ended_at = NULL, started_at = %d, tmux_pane = %s, agent = %s, branch = %s, base = %s, peer_id = %s, harness_version = %s WHERE id = %s;\n"+
 		"UPDATE harness_task SET ended_at = NULL, status = 'running' WHERE id = %s",
-		t, q(s.Pane), q(s.Agent), q(s.Branch), q(s.Base), q(s.ID), q(s.TaskID)))
+		t, q(s.Pane), q(s.Agent), q(s.Branch), q(s.Base), qOrNull(s.PeerID), q(version.String()), q(s.ID), q(s.TaskID)))
 	return true, err
 }
 

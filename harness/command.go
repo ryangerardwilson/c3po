@@ -167,6 +167,70 @@ the launcher's broker, from inside a Session, and its setup outside
     and prints the live path. The hash is the one the stage printed: when
     the staged bytes' sha256 differs, nothing is written and the current
     hash is printed
+  c3po harness peer open [--root] | peer close <id> | peer list | peer status [--json]
+    tesseract opens a peer for each pane of a managed session and stamps
+    its id on the pane; root for a pane of the root session. The operator
+    or tesseract runs these outside every Session. c3po claude, codex, and
+    grok ask tesseract resolve pane $TMUX_PANE which peer they run as and
+    record it on the Session; a peer has one open Session. peer status
+    prints each open peer's Session, unread messages, and running task
+    children, for tesseract's peer view
+  c3po harness stale [--json]
+    list the open Sessions that started with another harness than this
+    c3po, with their peers; each Session records the version that opened
+    it and keeps that harness until the operator restarts it
+  c3po harness link grant <from-peer> <to-peer> report|task | link revoke <id> | link list
+    the operator, outside every Session, lets one peer message another; a
+    link stands until revoked and never has a root peer on either end
+  c3po harness send <session> <position> report|task [--reply-to <id>] [--body <text>]
+    ask the broker to message the peer at that address, along a link the
+    operator granted; the body is stdin without --body, at most 32768
+    bytes. A report waits in the recipient's inbox and its pane gets one
+    line. A task opens a child Session under the recipient's open Session
+    that runs the recipient's agent headless on the task (task_args under
+    [agents.<name>]); the recipient's conversation is untouched, and when
+    the child closes the sender gets a reply report with the checks and a
+    summary while the recipient merges the child with c3po harness merge.
+    A task's child sends no task. With no link, a recipient with no open
+    Session, or a root recipient the send is refused (inside a Session)
+  c3po harness inbox | read <message-id>
+    list the messages to this Session's peer, or print one and mark it
+    read (inside the peer's own Session)
+  c3po harness jfdi <what needs doing> [--context <text>]
+    file a jfdi request with the broker when the operator says jfdi; the
+    pane shows it pending and nothing runs until the operator releases it
+    (inside a Session)
+  c3po harness intervene [--step <id>] <what the harness should allow> [--context <text>]
+    file an intervention request when the harness blocks the work; the
+    broker attaches this Session's latest refused Step, or the one named,
+    and the pane shows it pending. A released intervention runs a root
+    agent in intervention mode to change the harness (inside a Session)
+  c3po harness root pending [--peer <id>] [--json] | root release <request> | root decline <request>
+  c3po harness root runs [--json] | root unexplained [--json] | root explain <run> <text>
+  c3po harness root start [<agent>] | root run <run>
+  c3po harness root resolve <request> --repo <harness repo> --commit <sha> --change <name> [--guard <name>]...
+  c3po harness root usage [--json]
+    the operator, outside every Session, and tesseract's release key: a
+    release asks tesseract for a free pane of the root session, records the
+    run, and starts c3po harness root run there. A jfdi run is unconfined;
+    the harness records who asked, what for, when released and ended, the
+    harness version before and after, which watched repositories ([root]
+    repos, [[task]] repos, open worktrees) changed, and the files it wrote
+    in open Sessions, which reconcile does not call bypasses. A jfdi run
+    stays unexplained until root explain notes the harness change that
+    would have made it unnecessary. root start runs one in a root pane with
+    no request. An interventionist run is confined in a wide sandbox: the
+    [root] repos (default ~/OpenSource/c3po, tesseract, nebula), the harness
+    config directory, the agent's state, and the run's scratch are
+    writable; secrets and escape sockets stay hidden. root resolve closes a
+    released intervention only when the OpenSpec change exists at the
+    commit, the c3po on PATH was built from that commit (the operator
+    installs it; the root agent does not), and every [root] checks command
+    (default the escape and lever tests, then go test ./...) passes in a
+    clean checkout of it; each --guard records the intervention, and the
+    requesting pane is told to restart. root usage shows root shrinking:
+    interventionist and jfdi runs per ISO week, the unexplained jfdi runs,
+    and interventions per guard, a guard cited twice marked a repeat
   c3po harness gaps
     print what this kernel's Landlock cannot enforce. When it names
     anything, c3po claude, codex, and grok refuse to start unless the
@@ -198,8 +262,18 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, gap)
 		}
 		return 0
-	case "spawn", "task", "merge", "lease", "release":
+	case "spawn", "task", "merge", "lease", "release", "inbox", "read":
 		return toBroker(args[0], args[1:], stdout, stderr)
+	case "send":
+		return sendCommand(args[1:], stdout, stderr)
+	case "link":
+		return linkCommand(args[1:], stdout, stderr)
+	case "__assignment":
+		return assignmentCommand(args[1:], stderr)
+	case "jfdi", "intervene":
+		return requestCommand(args[0], args[1:], stdout, stderr)
+	case "root":
+		return rootCommand(args[1:], os.Stdin, stdout, stderr)
 	case "commit":
 		if brokerwire.Socket() != "" {
 			return toBroker(args[0], args[1:], stdout, stderr)
@@ -212,6 +286,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return publishCommand(args[0], args[1:], stdout, stderr)
 	case "tesseract":
 		return tesseractCommand(args[1:], stdout, stderr)
+	case "peer":
+		return peerCommand(args[1:], stdout, stderr)
+	case "stale":
+		return staleCommand(args[1:], stdout, stderr)
 	case "gh":
 		return ghCommand(args[1:], stdout, stderr)
 	case "launcher":
@@ -225,13 +303,18 @@ func Run(args []string, stdout, stderr io.Writer) int {
 // toBroker sends a request to this Session's broker. Outside a Session
 // there is none.
 func toBroker(op string, args []string, stdout, stderr io.Writer) int {
+	return toBrokerWith(op, args, nil, stdout, stderr)
+}
+
+// toBrokerWith is toBroker with bytes for the request's stdin.
+func toBrokerWith(op string, args []string, stdin []byte, stdout, stderr io.Writer) int {
 	sock := brokerwire.Socket()
 	if sock == "" {
 		fmt.Fprintf(stderr, "c3po harness %s: not inside a harness Session; it must be run inside one\n", op)
 		return 1
 	}
 	dir, _ := os.Getwd()
-	code, err := brokerwire.Call(sock, brokerwire.Request{Op: op, Args: args, Dir: dir}, stdout, stderr)
+	code, err := brokerwire.Call(sock, brokerwire.Request{Op: op, Args: args, Dir: dir, Stdin: stdin}, stdout, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "c3po:", err)
 	}

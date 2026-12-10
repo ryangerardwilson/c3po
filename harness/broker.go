@@ -35,6 +35,9 @@ type Broker struct {
 	// AllowKernelGaps is the operator's --allow-kernel-gaps: every sandbox
 	// this broker starts runs on a kernel whose Landlock has Gaps.
 	AllowKernelGaps bool
+	// Desk is how the broker asks tesseract about panes; nil is the
+	// tesseract on the operator's PATH.
+	Desk Desk
 
 	mu        sync.Mutex // one write at a time
 	listeners map[string]net.Listener
@@ -102,6 +105,16 @@ func (b *Broker) handler(s *Session) brokerwire.Handler {
 			return b.gh(s, req, stdout, stderr)
 		case "launcher":
 			return b.launcher(s, req, stdout, stderr)
+		case "send":
+			return b.send(s, req, stdout, stderr)
+		case "inbox":
+			return b.inbox(s, req, stdout, stderr)
+		case "read":
+			return b.read(s, req, stdout, stderr)
+		case "jfdi":
+			return b.jfdi(s, req, stdout, stderr)
+		case "intervene":
+			return b.intervene(s, req, stdout, stderr)
 		}
 		fmt.Fprintf(stderr, "c3po: the broker does not do %q\n", req.Op)
 		return 2

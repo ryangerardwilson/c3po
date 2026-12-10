@@ -53,6 +53,8 @@ type world struct {
 	run    string
 	token  string
 	broker *Broker
+	// desk stands in for tesseract; no test runs the real one.
+	desk *fakeDesk
 }
 
 func needLandlock(t *testing.T) {
@@ -92,6 +94,8 @@ func newWorld(t *testing.T) *world {
 			"SSH_AUTH_SOCK=" + filepath.Join(w.run, "ssh-agent.sock"), "DBUS_SESSION_BUS_ADDRESS=unix:path=" + filepath.Join(w.run, "bus")},
 	}
 	w.broker.Config.Agents = map[string]agentConfig{"claude": {Binary: "/bin/sh"}}
+	w.desk = &fakeDesk{}
+	w.broker.Desk = w.desk
 	return w
 }
 

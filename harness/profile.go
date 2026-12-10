@@ -39,6 +39,12 @@ type Profile struct {
 	// Vault is the 1Password vault holding the agent's logins. Empty
 	// means the agent starts with no credentials.
 	Vault string
+	// TaskArgs run the agent headless on one prompt, for a task child;
+	// "{prompt}" is replaced by the task, as one argument.
+	TaskArgs []string
+	// RootArgs start the agent in a root pane on a root request, by default
+	// interactive with the request as its first prompt.
+	RootArgs []string
 }
 
 // Profiles are Claude Code, Codex, and Grok Build. The settings files are
@@ -53,6 +59,7 @@ func Profiles() map[string]Profile {
 			Endpoints:   []string{"https://api.anthropic.com"},
 			Resume:      "claude --resume <session-id>",
 			Hooks:       []string{"PreToolUse: c3po ast hook"},
+			TaskArgs:    []string{"-p", "{prompt}"},
 		},
 		"codex": {
 			Name: "codex", Binary: "codex",
@@ -61,6 +68,7 @@ func Profiles() map[string]Profile {
 			Credentials: []string{"OPENAI_API_KEY", "CODEX_API_KEY"},
 			Endpoints:   []string{"https://api.openai.com"},
 			Resume:      "codex resume <thread_id>",
+			TaskArgs:    []string{"exec", "{prompt}"},
 		},
 		"grok": {
 			Name: "grok", Binary: "grok",
@@ -69,6 +77,7 @@ func Profiles() map[string]Profile {
 			Credentials: []string{"XAI_API_KEY", "GROK_API_KEY"},
 			Endpoints:   []string{"https://api.x.ai"},
 			Resume:      "grok --resume <session-id>",
+			TaskArgs:    []string{"-p", "{prompt}"},
 		},
 	}
 }
@@ -108,6 +117,27 @@ type Config struct {
 	// Tesseract splits the tesseract desktop commands a Session may ask
 	// for into those the broker runs at once and those it stages.
 	Tesseract tesseractConfig `toml:"tesseract"`
+	// Root is the [root] table for root runs.
+	Root rootConfig `toml:"root"`
+}
+
+// rootConfig is the [root] table. Agent is the agent a root run starts;
+// empty is the requesting Session's agent. Repos are the harness
+// repositories: a root run watches them, and an interventionist may write
+// them. Checks are the commands that must pass on the reviewed commit
+// before an intervention resolves.
+type rootConfig struct {
+	Agent  string   `toml:"agent"`
+	Repos  []string `toml:"repos"`
+	Checks []string `toml:"checks"`
+}
+
+// defaultRootRepos are the harness repositories when [root] repos is empty.
+var defaultRootRepos = []string{"~/OpenSource/c3po", "~/OpenSource/tesseract", "~/OpenSource/nebula"}
+
+// rootRepos are the harness repositories under home.
+func (c Config) rootRepos(home string) []string {
+	return expandAll(orList(c.Root.Repos, defaultRootRepos), home)
 }
 
 // launcherConfig is the [launcher] table. Path is relative both to a
@@ -299,6 +329,8 @@ type agentConfig struct {
 	State       []string `toml:"state"`
 	Locked      []string `toml:"locked"`
 	Credentials []string `toml:"credentials"`
+	TaskArgs    []string `toml:"task_args"`
+	RootArgs    []string `toml:"root_args"`
 }
 
 // ConfigPath is the harness config file.
@@ -339,7 +371,10 @@ func (c Config) Profile(name, home string) (Profile, bool) {
 		p.State = orList(a.State, p.State)
 		p.Locked = orList(a.Locked, p.Locked)
 		p.Credentials = orList(a.Credentials, p.Credentials)
+		p.TaskArgs = orList(a.TaskArgs, p.TaskArgs)
+		p.RootArgs = a.RootArgs
 	}
+	p.RootArgs = orList(p.RootArgs, []string{"{prompt}"})
 	p.State = expandAll(p.State, home)
 	p.Locked = expandAll(p.Locked, home)
 	return p, true

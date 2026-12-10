@@ -213,8 +213,263 @@ func migrations() []migration {
 		// took is made again. Rollback: the previous binary never writes
 		// the new actions.
 		{15, "harness-step-publish", harnessStepPublish},
+		// A peer is a pane of a tesseract-managed session, with an id that
+		// carries no meaning. A top-level Session names its peer; a peer has
+		// at most one open top-level Session. harness_session is rebuilt as
+		// version 14 rebuilds harness_task, and the trigger the drop took is
+		// made again after the copy. Rollback: the previous binary ignores
+		// harness_peer and the column.
+		{16, "harness-peers", harnessPeers},
+		// A link is the operator's permission for one peer to message
+		// another; a message is a report or a task sent along one, never
+		// updated; a receipt is when the recipient's pane was told and when
+		// it was read. Rollback: the previous binary ignores the tables.
+		{17, "harness-links-and-messages", harnessLinksAndMessages},
+		// An assignment ties a task message to the child Session the broker
+		// opened for it under the recipient's open Session. Rollback: the
+		// previous binary ignores it.
+		{18, "harness-assignments", harnessAssignments},
+		// A Session records the c3po version that opened it, so the
+		// operator can see which running Sessions predate an installed fix.
+		// harness_session is rebuilt as version 16 rebuilt it, existing rows
+		// get '', and the index and triggers the drop took are made again.
+		// Rollback: the previous binary ignores the column.
+		{19, "harness-session-version", harnessSessionVersion},
+		// Root: an intervention or jfdi request a harnessed agent files,
+		// the root run the operator's release starts, and each file a run
+		// wrote in an open Session's worktree. A root run is not a Session.
+		// Rollback: the previous binary ignores the tables.
+		{20, "harness-root", harnessRoot},
+		// A guard an intervention added or changed records the request.
+		// harness_guard is rebuilt with its ids, so Checks keep pointing at
+		// their guard through the deferred foreign key check. Rollback: the
+		// previous binary ignores the column.
+		{21, "harness-guard-request", harnessGuardRequest},
 	}
 }
+
+const harnessGuardRequest = "" +
+	"CREATE TEMP TABLE harness_guard_keep AS SELECT id, name, kind, failure_class, evidence, removal_condition, request_id " +
+	"FROM harness_guard NATURAL LEFT JOIN (SELECT NULL AS request_id);\n" +
+	"PRAGMA defer_foreign_keys = ON;\n" +
+	"DROP TABLE harness_guard;\n" +
+	"CREATE TABLE harness_guard (\n" +
+	"  id INTEGER PRIMARY KEY,\n" +
+	"  name TEXT NOT NULL UNIQUE CHECK (name <> ''),\n" +
+	"  kind TEXT NOT NULL CHECK (kind IN ('refuse', 'reverse', 'verify')),\n" +
+	"  failure_class TEXT NOT NULL CHECK (failure_class <> ''),\n" +
+	"  evidence TEXT NOT NULL CHECK (trim(evidence) <> ''),\n" +
+	"  removal_condition TEXT NOT NULL CHECK (trim(removal_condition) <> ''),\n" +
+	"  request_id INTEGER REFERENCES harness_root_request(id)\n" +
+	") STRICT;\n" +
+	"INSERT INTO harness_guard(id, name, kind, failure_class, evidence, removal_condition, request_id) " +
+	"SELECT id, name, kind, failure_class, evidence, removal_condition, request_id FROM temp.harness_guard_keep;\n" +
+	"DROP TABLE temp.harness_guard_keep;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_guard_request BEFORE UPDATE OF request_id ON harness_guard " +
+	"WHEN NEW.request_id IS NOT NULL AND (SELECT kind FROM harness_root_request WHERE id = NEW.request_id) IS NOT 'intervention' " +
+	"BEGIN SELECT RAISE(ABORT, 'a guard records the intervention that added or changed it'); END"
+
+const harnessRoot = "" +
+	"CREATE TABLE IF NOT EXISTS harness_root_request (\n" +
+	"  id INTEGER PRIMARY KEY,\n" +
+	"  kind TEXT NOT NULL CHECK (kind IN ('intervention', 'jfdi')),\n" +
+	"  requested_by_session_id TEXT NOT NULL REFERENCES harness_session(id),\n" +
+	"  refused_step_id INTEGER REFERENCES harness_step(id),\n" +
+	"  want TEXT NOT NULL CHECK (trim(want) <> '' AND length(CAST(want AS BLOB)) <= 8192),\n" +
+	"  status TEXT NOT NULL CHECK (status IN ('requested', 'released', 'declined', 'resolved', 'abandoned')),\n" +
+	"  change_ref TEXT,\n" +
+	"  requested_at INTEGER NOT NULL,\n" +
+	"  released_at INTEGER,\n" +
+	"  resolved_at INTEGER,\n" +
+	"  CHECK (kind = 'jfdi' OR refused_step_id IS NOT NULL)\n" +
+	") STRICT;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_root_request_step BEFORE INSERT ON harness_root_request " +
+	"WHEN NEW.refused_step_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM harness_step WHERE id = NEW.refused_step_id " +
+	"AND session_id = NEW.requested_by_session_id AND outcome = 'refused') " +
+	"BEGIN SELECT RAISE(ABORT, 'a request cites a refused step of the requesting session'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_root_request_new BEFORE INSERT ON harness_root_request " +
+	"WHEN NEW.status <> 'requested' OR NEW.released_at IS NOT NULL OR NEW.resolved_at IS NOT NULL " +
+	"BEGIN SELECT RAISE(ABORT, 'a request starts requested'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_root_request_moves BEFORE UPDATE ON harness_root_request " +
+	"WHEN NEW.kind IS NOT OLD.kind OR NEW.requested_by_session_id IS NOT OLD.requested_by_session_id " +
+	"OR NEW.refused_step_id IS NOT OLD.refused_step_id OR NEW.want IS NOT OLD.want OR NEW.requested_at IS NOT OLD.requested_at " +
+	"OR NOT (NEW.status = OLD.status OR (OLD.status = 'requested' AND NEW.status IN ('released', 'declined', 'abandoned')) " +
+	"OR (OLD.status = 'released' AND NEW.status IN ('resolved', 'abandoned'))) " +
+	"BEGIN SELECT RAISE(ABORT, 'a request moves requested to released, declined, or abandoned, then released to resolved or abandoned'); END;\n" +
+	"CREATE TABLE IF NOT EXISTS harness_root_run (\n" +
+	"  id INTEGER PRIMARY KEY,\n" +
+	"  peer_id TEXT NOT NULL REFERENCES harness_peer(id),\n" +
+	"  agent TEXT NOT NULL CHECK (agent <> ''),\n" +
+	"  mode TEXT NOT NULL CHECK (mode IN ('interventionist', 'jfdi')),\n" +
+	"  request_id INTEGER UNIQUE REFERENCES harness_root_request(id),\n" +
+	"  version_before TEXT NOT NULL,\n" +
+	"  version_after TEXT,\n" +
+	"  explained_by TEXT CHECK (explained_by IS NULL OR trim(explained_by) <> ''),\n" +
+	"  repos TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(repos) AND json_type(repos) = 'array'),\n" +
+	"  started_at INTEGER NOT NULL,\n" +
+	"  ended_at INTEGER,\n" +
+	"  CHECK (mode = 'jfdi' OR request_id IS NOT NULL)\n" +
+	") STRICT;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_root_run_peer BEFORE INSERT ON harness_root_run " +
+	"WHEN (SELECT kind FROM harness_peer WHERE id = NEW.peer_id) IS NOT 'root' " +
+	"BEGIN SELECT RAISE(ABORT, 'a root run runs in a root peer'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_root_run_request BEFORE INSERT ON harness_root_run " +
+	"WHEN NEW.request_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM harness_root_request WHERE id = NEW.request_id AND status = 'released' " +
+	"AND ((kind = 'intervention' AND NEW.mode = 'interventionist') OR (kind = 'jfdi' AND NEW.mode = 'jfdi'))) " +
+	"BEGIN SELECT RAISE(ABORT, 'a run from a request is released, interventionist for an intervention and jfdi for a jfdi'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_root_run_kept BEFORE UPDATE ON harness_root_run " +
+	"WHEN NEW.peer_id IS NOT OLD.peer_id OR NEW.agent IS NOT OLD.agent OR NEW.mode IS NOT OLD.mode OR NEW.request_id IS NOT OLD.request_id " +
+	"OR NEW.version_before IS NOT OLD.version_before OR NEW.started_at IS NOT OLD.started_at " +
+	"OR (OLD.ended_at IS NOT NULL AND NEW.ended_at IS NOT OLD.ended_at) OR (OLD.explained_by IS NOT NULL AND NEW.explained_by IS NOT OLD.explained_by) " +
+	"BEGIN SELECT RAISE(ABORT, 'a root run only ends once and is explained once'); END;\n" +
+	"CREATE TABLE IF NOT EXISTS harness_root_write (\n" +
+	"  root_run_id INTEGER NOT NULL REFERENCES harness_root_run(id),\n" +
+	"  session_id TEXT NOT NULL REFERENCES harness_session(id),\n" +
+	"  path TEXT NOT NULL CHECK (path <> ''),\n" +
+	"  hash TEXT NOT NULL,\n" +
+	"  PRIMARY KEY (root_run_id, session_id, path)\n" +
+	") STRICT"
+
+const harnessSessionVersion = "" +
+	"CREATE TEMP TABLE harness_session_keep AS SELECT id, task_id, agent, parent_id, repo, worktree, branch, base, " +
+	"scratch_dir, build_dir, tmux_pane, started_at, ended_at, peer_id, harness_version " +
+	"FROM harness_session NATURAL LEFT JOIN (SELECT NULL AS harness_version);\n" +
+	"PRAGMA defer_foreign_keys = ON;\n" +
+	"DROP TABLE harness_session;\n" +
+	"CREATE TABLE harness_session (\n" +
+	"  id TEXT PRIMARY KEY CHECK (id <> ''),\n" +
+	"  task_id TEXT NOT NULL REFERENCES harness_task(id),\n" +
+	"  agent TEXT NOT NULL CHECK (agent <> ''),\n" +
+	"  parent_id TEXT REFERENCES harness_session(id),\n" +
+	"  repo TEXT NOT NULL,\n" +
+	"  worktree TEXT NOT NULL UNIQUE CHECK (worktree <> ''),\n" +
+	"  branch TEXT NOT NULL,\n" +
+	"  base TEXT NOT NULL,\n" +
+	"  scratch_dir TEXT NOT NULL,\n" +
+	"  build_dir TEXT NOT NULL,\n" +
+	"  tmux_pane TEXT NOT NULL DEFAULT '',\n" +
+	"  started_at INTEGER NOT NULL,\n" +
+	"  ended_at INTEGER,\n" +
+	"  peer_id TEXT REFERENCES harness_peer(id),\n" +
+	"  harness_version TEXT NOT NULL DEFAULT ''\n" +
+	") STRICT;\n" +
+	"INSERT INTO harness_session(id, task_id, agent, parent_id, repo, worktree, branch, base, scratch_dir, build_dir, " +
+	"tmux_pane, started_at, ended_at, peer_id, harness_version) SELECT id, task_id, agent, parent_id, repo, worktree, branch, base, " +
+	"scratch_dir, build_dir, tmux_pane, started_at, ended_at, peer_id, COALESCE(harness_version, '') FROM temp.harness_session_keep;\n" +
+	"DROP TABLE temp.harness_session_keep;\n" +
+	harnessSessionRules
+
+const harnessAssignments = "" +
+	"CREATE TABLE IF NOT EXISTS harness_assignment (\n" +
+	"  message_id INTEGER PRIMARY KEY REFERENCES harness_message(id),\n" +
+	"  child_session_id TEXT NOT NULL UNIQUE REFERENCES harness_session(id),\n" +
+	"  started_at INTEGER NOT NULL\n" +
+	") STRICT;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_assignment_task BEFORE INSERT ON harness_assignment " +
+	"WHEN (SELECT kind FROM harness_message WHERE id = NEW.message_id) IS NOT 'task' " +
+	"BEGIN SELECT RAISE(ABORT, 'only a task has an assignment'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_assignment_parent BEFORE INSERT ON harness_assignment " +
+	"WHEN NOT EXISTS (SELECT 1 FROM harness_session c JOIN harness_session p ON p.id = c.parent_id " +
+	"JOIN harness_message m ON m.id = NEW.message_id " +
+	"WHERE c.id = NEW.child_session_id AND p.peer_id = m.to_peer_id AND p.ended_at IS NULL AND c.peer_id IS NULL AND c.tmux_pane = '') " +
+	"BEGIN SELECT RAISE(ABORT, 'a task child has the recipient''s open session as parent, and no pane or peer'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_assignment_kept BEFORE UPDATE ON harness_assignment " +
+	"BEGIN SELECT RAISE(ABORT, 'an assignment does not change'); END"
+
+const harnessLinksAndMessages = "" +
+	"CREATE TABLE IF NOT EXISTS harness_link (\n" +
+	"  id INTEGER PRIMARY KEY,\n" +
+	"  from_peer_id TEXT NOT NULL REFERENCES harness_peer(id),\n" +
+	"  to_peer_id TEXT NOT NULL REFERENCES harness_peer(id),\n" +
+	"  allows TEXT NOT NULL CHECK (allows IN ('report', 'task')),\n" +
+	"  granted_at INTEGER NOT NULL,\n" +
+	"  revoked_at INTEGER,\n" +
+	"  CHECK (from_peer_id <> to_peer_id)\n" +
+	") STRICT;\n" +
+	"CREATE UNIQUE INDEX IF NOT EXISTS harness_link_standing ON harness_link(from_peer_id, to_peer_id, allows) WHERE revoked_at IS NULL;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_link_root BEFORE INSERT ON harness_link " +
+	"WHEN (SELECT kind FROM harness_peer WHERE id = NEW.from_peer_id) IS NOT 'harnessed' " +
+	"OR (SELECT kind FROM harness_peer WHERE id = NEW.to_peer_id) IS NOT 'harnessed' " +
+	"BEGIN SELECT RAISE(ABORT, 'a link joins two harnessed peers, never a root peer'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_link_kept BEFORE UPDATE ON harness_link " +
+	"WHEN NEW.from_peer_id IS NOT OLD.from_peer_id OR NEW.to_peer_id IS NOT OLD.to_peer_id OR NEW.allows IS NOT OLD.allows " +
+	"OR NEW.granted_at IS NOT OLD.granted_at OR OLD.revoked_at IS NOT NULL " +
+	"BEGIN SELECT RAISE(ABORT, 'a link is only ever revoked, once'); END;\n" +
+	"CREATE TABLE IF NOT EXISTS harness_message (\n" +
+	"  id INTEGER PRIMARY KEY,\n" +
+	"  from_session_id TEXT NOT NULL REFERENCES harness_session(id),\n" +
+	"  to_peer_id TEXT NOT NULL REFERENCES harness_peer(id),\n" +
+	"  kind TEXT NOT NULL CHECK (kind IN ('report', 'task')),\n" +
+	"  body TEXT NOT NULL CHECK (length(CAST(body AS BLOB)) BETWEEN 1 AND 32768),\n" +
+	"  body_sha256 TEXT NOT NULL CHECK (length(body_sha256) = 64),\n" +
+	"  reply_to_id INTEGER REFERENCES harness_message(id),\n" +
+	"  address_as_typed TEXT NOT NULL,\n" +
+	"  step_id INTEGER NOT NULL UNIQUE REFERENCES harness_step(id),\n" +
+	"  sent_at INTEGER NOT NULL\n" +
+	") STRICT;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_message_step BEFORE INSERT ON harness_message " +
+	"WHEN NOT EXISTS (SELECT 1 FROM harness_step WHERE id = NEW.step_id AND action = 'message' AND outcome = 'executed') " +
+	"BEGIN SELECT RAISE(ABORT, 'a message is an executed message step'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_message_root BEFORE INSERT ON harness_message " +
+	"WHEN (SELECT kind FROM harness_peer WHERE id = NEW.to_peer_id) IS NOT 'harnessed' " +
+	"BEGIN SELECT RAISE(ABORT, 'a message goes to a harnessed peer'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_message_kept BEFORE UPDATE ON harness_message " +
+	"BEGIN SELECT RAISE(ABORT, 'a message does not change'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_message_stays BEFORE DELETE ON harness_message " +
+	"BEGIN SELECT RAISE(ABORT, 'a message is kept'); END;\n" +
+	"CREATE TABLE IF NOT EXISTS harness_receipt (\n" +
+	"  message_id INTEGER PRIMARY KEY REFERENCES harness_message(id),\n" +
+	"  notified_at INTEGER,\n" +
+	"  read_at INTEGER\n" +
+	") STRICT"
+
+const harnessPeers = "" +
+	"CREATE TABLE IF NOT EXISTS harness_peer (\n" +
+	"  id TEXT PRIMARY KEY CHECK (id <> ''),\n" +
+	"  kind TEXT NOT NULL CHECK (kind IN ('harnessed', 'root')),\n" +
+	"  opened_at INTEGER NOT NULL,\n" +
+	"  closed_at INTEGER\n" +
+	") STRICT;\n" +
+	"CREATE TEMP TABLE harness_session_keep AS SELECT id, task_id, agent, parent_id, repo, worktree, branch, base, " +
+	"scratch_dir, build_dir, tmux_pane, started_at, ended_at, peer_id " +
+	"FROM harness_session NATURAL LEFT JOIN (SELECT NULL AS peer_id);\n" +
+	"PRAGMA defer_foreign_keys = ON;\n" +
+	"DROP TABLE harness_session;\n" +
+	"CREATE TABLE harness_session (\n" +
+	"  id TEXT PRIMARY KEY CHECK (id <> ''),\n" +
+	"  task_id TEXT NOT NULL REFERENCES harness_task(id),\n" +
+	"  agent TEXT NOT NULL CHECK (agent <> ''),\n" +
+	"  parent_id TEXT REFERENCES harness_session(id),\n" +
+	"  repo TEXT NOT NULL,\n" +
+	"  worktree TEXT NOT NULL UNIQUE CHECK (worktree <> ''),\n" +
+	"  branch TEXT NOT NULL,\n" +
+	"  base TEXT NOT NULL,\n" +
+	"  scratch_dir TEXT NOT NULL,\n" +
+	"  build_dir TEXT NOT NULL,\n" +
+	"  tmux_pane TEXT NOT NULL DEFAULT '',\n" +
+	"  started_at INTEGER NOT NULL,\n" +
+	"  ended_at INTEGER,\n" +
+	"  peer_id TEXT REFERENCES harness_peer(id)\n" +
+	") STRICT;\n" +
+	"INSERT INTO harness_session(id, task_id, agent, parent_id, repo, worktree, branch, base, scratch_dir, build_dir, " +
+	"tmux_pane, started_at, ended_at, peer_id) SELECT id, task_id, agent, parent_id, repo, worktree, branch, base, " +
+	"scratch_dir, build_dir, tmux_pane, started_at, ended_at, peer_id FROM temp.harness_session_keep;\n" +
+	"DROP TABLE temp.harness_session_keep;\n" +
+	harnessSessionRules
+
+// harnessSessionRules are the rules on harness_session that a rebuild
+// drops: a peer has one open Session, a child has its parent's Task, and
+// only a top-level Session names a peer, a harnessed one.
+const harnessSessionRules = "" +
+	"CREATE UNIQUE INDEX IF NOT EXISTS harness_session_peer_open ON harness_session(peer_id) " +
+	"WHERE peer_id IS NOT NULL AND ended_at IS NULL;\n" +
+	harnessSessionTask + ";\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_session_peer BEFORE INSERT ON harness_session " +
+	"WHEN NEW.peer_id IS NOT NULL AND (NEW.parent_id IS NOT NULL OR (SELECT kind FROM harness_peer WHERE id = NEW.peer_id) IS NOT 'harnessed') " +
+	"BEGIN SELECT RAISE(ABORT, 'only a top-level session names a peer, and only a harnessed one'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_session_peer_kept BEFORE UPDATE OF peer_id ON harness_session " +
+	"WHEN NEW.peer_id IS NOT NULL AND (NEW.parent_id IS NOT NULL OR (SELECT kind FROM harness_peer WHERE id = NEW.peer_id) IS NOT 'harnessed') " +
+	"BEGIN SELECT RAISE(ABORT, 'only a top-level session names a peer, and only a harnessed one'); END"
 
 const harnessStepPublish = "" +
 	"CREATE TEMP TABLE harness_step_keep AS SELECT id, session_id, action, attempted_at, outcome, detail FROM harness_step;\n" +
@@ -326,15 +581,17 @@ const harnessTables = "" +
 	"  PRIMARY KEY (session_id, path)\n" +
 	") STRICT;\n"
 
+// harnessSessionTask refuses a child Session outside its parent's Task.
+const harnessSessionTask = "CREATE TRIGGER IF NOT EXISTS harness_session_task BEFORE INSERT ON harness_session " +
+	"WHEN NEW.parent_id IS NOT NULL AND NEW.task_id IS NOT (SELECT task_id FROM harness_session WHERE id = NEW.parent_id) " +
+	"BEGIN SELECT RAISE(ABORT, 'a child session has its parent''s task'); END"
+
 // harnessRules are the invariants a row cannot break: a child has its
 // parent's task, a refused step has exactly one check and it is refused, no
 // error points at a refused step, a step's outcome and a check's result do
 // not change, and a child's lease sits inside an unreleased lease of its
 // parent.
-const harnessRules = "" +
-	"CREATE TRIGGER IF NOT EXISTS harness_session_task BEFORE INSERT ON harness_session " +
-	"WHEN NEW.parent_id IS NOT NULL AND NEW.task_id IS NOT (SELECT task_id FROM harness_session WHERE id = NEW.parent_id) " +
-	"BEGIN SELECT RAISE(ABORT, 'a child session has its parent''s task'); END;\n" +
+const harnessRules = harnessSessionTask + ";\n" +
 	"CREATE TRIGGER IF NOT EXISTS harness_step_outcome BEFORE UPDATE OF outcome, session_id ON harness_step " +
 	"BEGIN SELECT RAISE(ABORT, 'a step''s outcome does not change'); END;\n" +
 	"CREATE TRIGGER IF NOT EXISTS harness_check_refused BEFORE INSERT ON harness_check " +

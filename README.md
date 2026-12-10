@@ -140,6 +140,43 @@ method = "merge"
 
 A pull request no rule matches is refused. There is no default method. The broker merges only an open, non-draft pull request whose merge state is `CLEAN` and whose checks, at least one, all succeeded, were neutral, or were skipped, then re-reads it and requires `MERGED`.
 
+### Peers
+
+A peer is a pane in a tesseract-managed session. Its address is the session name and the pane's position from the left, `abc 3`. The name has no spaces and does not end in a digit, and `root` is reserved. Closing a pane renumbers the panes to its right, so tesseract stamps a stable peer id when the pane is created and resolves the address only at send time. A shell pane counts in the numbering. A message to a pane with no harness Session is refused.
+
+Only the operator grants or revokes a link, from outside any Session. A link lets one peer send the other reports, or tasks, and it stands until revoked. A link never has a root peer on either end. With no link, every send is refused.
+
+```sh
+c3po harness link grant <from-peer> <to-peer> report|task
+c3po harness link revoke <id>
+c3po harness link list
+c3po harness send <session> <position> report|task
+c3po harness inbox
+c3po harness read <message-id>
+```
+
+The body is stdin, or `--body`, and at most 32768 bytes. A report waits in the recipient's inbox. The pane shows one line when its agent is idle, and the agent reads the report with `c3po harness read`. A task does not enter the recipient's conversation. The broker opens a child Session under the recipient, branched from that peer's worktree, and runs the recipient's agent there. The child may send reports and may not send tasks. When the child closes, the sender gets a reply report with the checks and the child's summary. The recipient merges that branch with `c3po harness merge` when it wants the work.
+
+### Root
+
+`tesseract ensure root` makes a permanent session named `root`. Tesseract restores it, and it cannot be renamed or closed. Its panes are root agents.
+
+A harnessed agent does not talk to root. It files a request, the pane shows that request, and the operator releases or declines it with one tmux key, prefix `g` or prefix `G`, outside every sandbox.
+
+```sh
+c3po harness intervene [--step <id>] <what the harness should allow>
+c3po harness jfdi <what needs doing>
+c3po harness root release <request>
+c3po harness root decline <request>
+c3po harness root resolve <request> --repo <checkout> --commit <sha> --change <name>
+c3po harness root explain <run> <text>
+c3po harness root usage
+```
+
+An intervention runs a root agent in a wide sandbox: the harness repositories and the harness config are writable, and the rest is read-only. `root resolve` closes it only when an OpenSpec change exists at the reviewed commit, the installed c3po was built from that commit, and the harness checks pass. The operator installs that binary. The root agent does not. The blocked Session keeps the harness it started with until the operator restarts it.
+
+jfdi is unconfined. The harness records who asked, what for, when the run started and ended, and which repositories changed. It does not claim the work was verified. The run stays unexplained until `root explain` names the harness change that would have made it unnecessary. `root usage` counts interventionist runs and jfdi runs by week.
+
 ### Tools
 
 ```sh
@@ -175,7 +212,7 @@ A public skill is committed to the skills git checkout and pushed. A private ski
 
 `c3po help` lists every tool, `c3po help -f <category> [feature]` explains one, and `c3po harness help` covers the harness commands in full.
 
-c3po keeps its records, including Sessions, Steps, Checks, and Leases, in one sqlite file that `nebula keep` backs up to `s3://backups/c3po.sqlite`. `c3po usage` lists which features have been used, counted separately for a human, an agent, and a service.
+c3po keeps its records, including Sessions, Steps, Checks, Leases, peers, links, and messages, in one sqlite file that `nebula keep` backs up to `s3://backups/c3po.sqlite`. `c3po usage` lists which features have been used, counted separately for a human, an agent, and a service.
 
 ## Develop
 

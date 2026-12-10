@@ -106,7 +106,12 @@ func (l Launcher) Launch(agent string, args []string) int {
 			adopt = dir
 		}
 	}
-	s, err := b.open(openSpec{Profile: p, Repo: repo, Pane: os.Getenv("TMUX_PANE"), Adopt: adopt})
+	peer, err := b.launchPeer(os.Getenv("TMUX_PANE"), l.Stderr)
+	if err != nil {
+		fmt.Fprintln(l.Stderr, "c3po: peer:", err)
+		return 1
+	}
+	s, err := b.open(openSpec{Profile: p, Repo: repo, Pane: os.Getenv("TMUX_PANE"), Peer: peer, Adopt: adopt})
 	if err != nil {
 		fmt.Fprintln(l.Stderr, "c3po: session:", err)
 		return 1

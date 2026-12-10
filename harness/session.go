@@ -35,6 +35,8 @@ type Session struct {
 	RequestedBy string
 	// ReadOnly Sessions get no broker write or merge.
 	ReadOnly bool
+	// PeerID is the tesseract pane this top-level Session runs in, or "".
+	PeerID string
 	// Extra are writable paths the parent granted the child.
 	Extra   []string
 	profile Profile
@@ -49,6 +51,8 @@ type openSpec struct {
 	Parent  *Session
 	Extra   []string
 	Pane    string
+	// Peer is the peer a top-level Session runs as, or "".
+	Peer string
 	// Adopt is an existing harness worktree to reuse, for grok --resume.
 	Adopt string
 	// Base is the revision a new worktree is cut from; empty is HEAD.
@@ -70,7 +74,7 @@ func newID() string {
 // its scratch and build directories sit inside its parent's scratch.
 func (b *Broker) open(o openSpec) (*Session, error) {
 	id := newID()
-	s := &Session{ID: id, Agent: o.Profile.Name, Repo: o.Repo, Pane: o.Pane, Extra: o.Extra, ReadOnly: o.ReadOnly, profile: o.Profile}
+	s := &Session{ID: id, Agent: o.Profile.Name, Repo: o.Repo, Pane: o.Pane, PeerID: o.Peer, Extra: o.Extra, ReadOnly: o.ReadOnly, profile: o.Profile}
 	if r := o.Requester; r != nil {
 		s.RequestedBy, s.Depth = r.ID, r.Depth+1
 	}
