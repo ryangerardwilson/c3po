@@ -89,6 +89,18 @@ func (d *fakeDesk) Locate(peer string) (string, error) {
 	return "", fmt.Errorf("peer %s is not placed", peer)
 }
 
+func (d *fakeDesk) Panes(session string) (int, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n := 0
+	for addr := range d.addresses {
+		if name, _, _ := strings.Cut(addr, " "); name == session {
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (d *fakeDesk) Notice(peer, line string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()

@@ -3,8 +3,11 @@ package harness
 import (
 	"fmt"
 	"io"
+	"sort"
 	"strconv"
+	"strings"
 
+	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 	"github.com/ryangerardwilson/c3po/internal/sqlxdb"
 )
 
@@ -99,4 +102,70 @@ func standingLink(from, to, allows string) (int, bool, error) {
 		return 0, false, err
 	}
 	return rows[0].ID, true, nil
+}
+
+// links is c3po harness links inside a Session: each live address this
+// Session's peer holds a standing link to, and whether it allows reports,
+// tasks, or both. It lists only what a send from here would get through
+// now, so it shows nothing sending could not: no peer or link id, no link
+// to this peer, no recipient without an open Session, and no task link in
+// a task's Session.
+func (b *Broker) links(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
+	if len(req.Args) != 0 {
+		fmt.Fprintln(stderr, "usage: c3po harness links")
+		return 2
+	}
+	why := b.bind(s, stderr)
+	from, err := sessionPeer(s.ID)
+	if err == nil && from == "" {
+		err = fmt.Errorf("session %s has no peer, so it holds no link: %s", s.ID, why)
+	}
+	var rows []struct {
+		To     string `json:"to_peer_id"`
+		Allows string `json:"allows"`
+	}
+	if err == nil {
+		err = sqlxdb.Query("SELECT to_peer_id, allows FROM harness_link WHERE revoked_at IS NULL AND from_peer_id = "+q(from)+" ORDER BY allows", &rows)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "c3po:", err)
+		return 1
+	}
+	child, _ := inTaskChild(s.ID)
+	allows := map[string][]string{}
+	var order []linkAddress
+	for _, r := range rows {
+		addr, err := b.desk().Locate(r.To)
+		if err != nil || addr == "" || child && r.Allows == "task" || recipientRefusal(r.To, addr) != "" {
+			continue
+		}
+		if allows[addr] == nil {
+			order = append(order, parseLinkAddress(addr))
+		}
+		allows[addr] = append(allows[addr], r.Allows)
+	}
+	sort.Slice(order, func(i, j int) bool {
+		if order[i].session != order[j].session {
+			return order[i].session < order[j].session
+		}
+		return order[i].position < order[j].position
+	})
+	for _, a := range order {
+		fmt.Fprintf(stdout, "%s\t%s\n", a.text, strings.Join(allows[a.text], ", "))
+	}
+	return 0
+}
+
+// linkAddress is a live address split for sorting: "r2d2 10" after
+// "r2d2 2".
+type linkAddress struct {
+	text     string
+	session  string
+	position int
+}
+
+func parseLinkAddress(addr string) linkAddress {
+	name, pos, _ := strings.Cut(addr, " ")
+	n, _ := strconv.Atoi(pos)
+	return linkAddress{text: addr, session: name, position: n}
 }

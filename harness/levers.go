@@ -27,6 +27,8 @@ var opLevers = map[string]string{
 	"send":      "verified for a report, reversible for a task, whose child works on its own branch until merged",
 	"inbox":     "verified: a read",
 	"read":      "verified: a read that marks the receipt",
+	"whoami":    "verified: a read; a peerless Session first takes the peer tesseract names for its pane",
+	"links":     "verified: a read of this peer's standing links that a send would get through",
 	"jfdi":      "verified: the request is stored and shown; only the operator's key releases it",
 	"intervene": "verified: the request is stored and shown; only the operator's key releases it",
 }

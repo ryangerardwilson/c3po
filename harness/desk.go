@@ -2,6 +2,7 @@ package harness
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"strconv"
@@ -20,6 +21,9 @@ type Desk interface {
 	Resolve(session string, position int) (string, error)
 	// Locate is the peer's live address, "abc 3".
 	Locate(peer string) (string, error)
+	// Panes is how many panes the live managed session has; 0 when it is
+	// not a live managed session.
+	Panes(session string) (int, error)
 	// Notice shows line on the peer's pane once its agent is idle. It
 	// never types into the pane.
 	Notice(peer, line string) error
@@ -70,6 +74,26 @@ func (d tesseractDesk) Resolve(session string, position int) (string, error) {
 
 func (d tesseractDesk) Locate(peer string) (string, error) {
 	return d.run("locate", "peer", peer)
+}
+
+func (d tesseractDesk) Panes(session string) (int, error) {
+	out, err := d.run("list", "peers", "--json")
+	if err != nil {
+		return 0, err
+	}
+	var views []struct {
+		Address string `json:"address"`
+	}
+	if err := json.Unmarshal([]byte(out), &views); err != nil {
+		return 0, fmt.Errorf("tesseract list peers: %w", err)
+	}
+	n := 0
+	for _, v := range views {
+		if name, _, ok := strings.Cut(v.Address, " "); ok && name == session {
+			n++
+		}
+	}
+	return n, nil
 }
 
 func (d tesseractDesk) Notice(peer, line string) error {

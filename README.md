@@ -142,7 +142,7 @@ A pull request no rule matches is refused. There is no default method. The broke
 
 ### Peers
 
-A peer is a pane in a tesseract-managed session. Its address is the session name and the pane's position from the left, `abc 3`. The name has no spaces and does not end in a digit, and `root` is reserved. Closing a pane renumbers the panes to its right, so tesseract stamps a stable peer id when the pane is created and resolves the address only at send time. A shell pane counts in the numbering. A message to a pane with no harness Session is refused.
+A peer is a pane in a tesseract-managed session. Its address is two words, the session name and the pane's position from the left: `abc 3`, or `r2d2 1`. The name has no spaces and may end in a digit, and `root` is reserved. Closing a pane renumbers the panes to its right, so tesseract stamps a stable peer id when the pane is created and resolves the address only at send time. A shell pane counts in the numbering. A message to a pane with no harness Session is refused.
 
 Only the operator grants or revokes a link, from outside any Session. A link lets one peer send the other reports, or tasks, and it stands until revoked. A link never has a root peer on either end. With no link, every send is refused.
 
@@ -150,10 +150,20 @@ Only the operator grants or revokes a link, from outside any Session. A link let
 c3po harness link grant <from-peer> <to-peer> report|task
 c3po harness link revoke <id>
 c3po harness link list
+c3po harness whoami
+c3po harness links
 c3po harness send <session> <position> report|task
 c3po harness inbox
 c3po harness read <message-id>
 ```
+
+`whoami` prints who the agent is: `session <id>, peer <peer> at r2d2 1`, or `session <id>, no peer:` and the reason, with who fixes it. The launcher prints the same line when the Session starts. `links` lists each address this peer holds a link to and whether it allows `report`, `task`, or both. It lists only what a send from there would get through now, so it shows no ids, no recipient without an open Session, and no task link inside a task's Session.
+
+A Session that started in a pane no managed session held has no peer. When it sends, reads its inbox, or runs `whoami` or `links`, the broker asks tesseract again which peer owns its pane, so after `tesseract manage session r2d2` the agent sends without a restart.
+
+A refused send names what is missing and who fixes it, for example `session r2d2 is not managed; the operator runs tesseract manage session r2d2`, or `no link lets r2d2 2 send r2d2 1 a report; the operator runs tesseract grant link r2d2 2 r2d2 1 report`. The refusal is still a refused `message` Step.
+
+Every harnessed agent is told four things at start: its own agent-messaging tool reaches only its own subagents; other agents are peers, reached with `c3po harness send <session> <position> report|task`; root cannot be messaged; and `c3po harness jfdi` is for when the operator says jfdi, `c3po harness intervene` for when the harness refuses it. Claude gets it with `--append-system-prompt`, Codex as `developer_instructions`, and Grok with `--rules`. `prompt_args` under `[agents.<name>]` replaces those flags, and an agent whose `binary` is another program gets the prompt only through `prompt_args`.
 
 The body is stdin, or `--body`, and at most 32768 bytes. A report waits in the recipient's inbox. The pane shows one line when its agent is idle, and the agent reads the report with `c3po harness read`. A task does not enter the recipient's conversation. The broker opens a child Session under the recipient, branched from that peer's worktree, and runs the recipient's agent there. The child may send reports and may not send tasks. When the child closes, the sender gets a reply report with the checks and the child's summary. The recipient merges that branch with `c3po harness merge` when it wants the work.
 
@@ -161,7 +171,7 @@ The body is stdin, or `--body`, and at most 32768 bytes. A report waits in the r
 
 `tesseract ensure root` makes a permanent session named `root`. Tesseract restores it, and it cannot be renamed or closed. Its panes are root agents.
 
-A harnessed agent does not talk to root. It files a request, the pane shows that request, and the operator releases or declines it with one tmux key, prefix `g` or prefix `G`, outside every sandbox.
+A harnessed agent does not talk to root, and it cannot ask root a question. When the operator wants root to do something, they say jfdi and the agent files the request with `c3po harness jfdi`. The pane shows that request, and the operator releases or declines it with one tmux key, prefix `g` or prefix `G`, outside every sandbox.
 
 ```sh
 c3po harness intervene [--step <id>] <what the harness should allow>
@@ -172,6 +182,8 @@ c3po harness root resolve <request> --repo <checkout> --commit <sha> --change <n
 c3po harness root explain <run> <text>
 c3po harness root usage
 ```
+
+A root agent is told what root is, that other root peers may be running in the root session, and that nothing reaches it with `c3po harness send`.
 
 An intervention runs a root agent in a wide sandbox: the harness repositories and the harness config are writable, and the rest is read-only. `root resolve` closes it only when an OpenSpec change exists at the reviewed commit, the installed c3po was built from that commit, and the harness checks pass. The operator installs that binary. The root agent does not. The blocked Session keeps the harness it started with until the operator restarts it.
 

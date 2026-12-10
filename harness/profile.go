@@ -45,6 +45,10 @@ type Profile struct {
 	// RootArgs start the agent in a root pane on a root request, by default
 	// interactive with the request as its first prompt.
 	RootArgs []string
+	// PromptArgs give the agent the harness prompt at every start, ahead
+	// of its other arguments; "{prompt}" is replaced by the prompt, and
+	// "{prompt_toml}" by the prompt as a TOML string.
+	PromptArgs []string
 }
 
 // Profiles are Claude Code, Codex, and Grok Build. The settings files are
@@ -60,6 +64,7 @@ func Profiles() map[string]Profile {
 			Resume:      "claude --resume <session-id>",
 			Hooks:       []string{"PreToolUse: c3po ast hook"},
 			TaskArgs:    []string{"-p", "{prompt}"},
+			PromptArgs:  []string{"--append-system-prompt", "{prompt}"},
 		},
 		"codex": {
 			Name: "codex", Binary: "codex",
@@ -69,6 +74,7 @@ func Profiles() map[string]Profile {
 			Endpoints:   []string{"https://api.openai.com"},
 			Resume:      "codex resume <thread_id>",
 			TaskArgs:    []string{"exec", "{prompt}"},
+			PromptArgs:  []string{"-c", "developer_instructions={prompt_toml}"},
 		},
 		"grok": {
 			Name: "grok", Binary: "grok",
@@ -78,6 +84,7 @@ func Profiles() map[string]Profile {
 			Endpoints:   []string{"https://api.x.ai"},
 			Resume:      "grok --resume <session-id>",
 			TaskArgs:    []string{"-p", "{prompt}"},
+			PromptArgs:  []string{"--rules", "{prompt}"},
 		},
 	}
 }
@@ -331,6 +338,7 @@ type agentConfig struct {
 	Credentials []string `toml:"credentials"`
 	TaskArgs    []string `toml:"task_args"`
 	RootArgs    []string `toml:"root_args"`
+	PromptArgs  []string `toml:"prompt_args"`
 }
 
 // ConfigPath is the harness config file.
@@ -373,6 +381,14 @@ func (c Config) Profile(name, home string) (Profile, bool) {
 		p.Credentials = orList(a.Credentials, p.Credentials)
 		p.TaskArgs = orList(a.TaskArgs, p.TaskArgs)
 		p.RootArgs = a.RootArgs
+		switch {
+		case len(a.PromptArgs) > 0:
+			p.PromptArgs = a.PromptArgs
+		case filepath.Base(p.Binary) != name:
+			// The default flags are the agent's own program's; another
+			// binary gets the prompt only through prompt_args.
+			p.PromptArgs = nil
+		}
 	}
 	p.RootArgs = orList(p.RootArgs, []string{"{prompt}"})
 	p.State = expandAll(p.State, home)

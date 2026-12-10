@@ -17,7 +17,7 @@ c3po SHALL keep each peer in `harness_peer` with an id that carries no meaning, 
 - **THEN** the command SHALL exit non-zero and record nothing
 
 ### Requirement: A top-level Session records its peer
-The launcher SHALL ask tesseract which peer its pane is with `tesseract resolve pane <pane>`, and SHALL record that id as the Session's `peer_id`. A child Session SHALL have no `peer_id`, and no Session SHALL name a root peer. A peer SHALL have at most one open top-level Session: when the earlier Session's broker does not answer, the launcher SHALL close it as abandoned and go on; when it answers, the launch SHALL be refused. When tesseract names no peer, the Session SHALL have none. c3po SHALL NOT read tmux layout except through a tesseract command.
+The launcher SHALL ask tesseract which peer its pane is with `tesseract resolve pane <pane>`, and SHALL record that id as the Session's `peer_id`. A top-level Session with no `peer_id` SHALL ask again whenever it sends, reads its inbox, or runs `whoami` or `links`, before anything is refused, and SHALL record the peer tesseract names then under the same rules. A child Session SHALL have no `peer_id`, and no Session SHALL name a root peer. A peer SHALL have at most one open top-level Session: when the earlier Session's broker does not answer, the launcher or the broker SHALL close it as abandoned and go on; when it answers, the launch SHALL be refused and a later binding SHALL leave the Session without a peer and say why. When tesseract names no peer, the Session SHALL have none. c3po SHALL NOT read tmux layout except through a tesseract command.
 
 #### Scenario: A launch in a managed pane
 - **GIVEN** tesseract resolves the launching pane to peer `p1`
@@ -34,6 +34,12 @@ The launcher SHALL ask tesseract which peer its pane is with `tesseract resolve 
 - **WHEN** the operator launches an agent in `p1`'s pane
 - **THEN** the earlier Session SHALL be ended and its Task marked abandoned
 - **AND** the new Session SHALL record `p1`
+
+#### Scenario: A session managed after launch binds on send
+- **GIVEN** an agent started in pane `%9` of an unmanaged session, so its Session has no peer
+- **AND** the operator then runs `tesseract manage session r2d2`, which stamps `%9` as peer `p9`
+- **WHEN** the agent sends along a link from `p9`
+- **THEN** the Session SHALL record `peer_id` `p9` and the send SHALL go through without a restart
 
 ### Requirement: The peer migration keeps every Session
 Migration 16 SHALL rebuild `harness_session` with `peer_id`, copying every row with its id, and SHALL be safe to apply twice.
@@ -131,4 +137,60 @@ A Session SHALL record the c3po version, with its build commit, that opened or r
 #### Scenario: A new Session is current
 - **WHEN** a Session is opened by the running c3po
 - **THEN** it SHALL record that c3po's version and SHALL NOT be stale
+
+### Requirement: An agent asks who it is
+`c3po harness whoami` inside a Session SHALL ask the broker, which SHALL print one line: `session <id>, peer <peer> at <address>` when the Session runs as a peer, with the address tesseract locates now, `session <id>, acting for peer <peer> at <address>` for a child or task Session that acts for an ancestor's peer, or `session <id>, no peer: <why>`, where why names what is missing and who fixes it. The launcher SHALL print the same line to stderr when the Session starts. `whoami` SHALL be a broker operation whose lever is verified.
+
+#### Scenario: A peer asks
+- **GIVEN** a Session running as peer `p1`, which tesseract places at `r2d2 1`
+- **WHEN** its agent runs `c3po harness whoami`
+- **THEN** it SHALL print `session <id>, peer p1 at r2d2 1`
+
+#### Scenario: The launcher prints the line
+- **WHEN** the operator runs `c3po claude` in a pane of a managed session
+- **THEN** stderr SHALL hold the line `c3po harness whoami` prints in that Session
+
+#### Scenario: A Session with no peer
+- **GIVEN** a Session started outside tmux
+- **WHEN** its agent runs `c3po harness whoami`
+- **THEN** it SHALL print `session <id>, no peer:` and a reason that names who fixes it
+
+### Requirement: An agent lists the addresses it may send to
+`c3po harness links` inside a Session SHALL ask the broker, which SHALL print one line per live address that the Session's peer holds an unrevoked link to, with what the links there allow, `report`, `task`, or `report, task`. It SHALL list only what a send from that Session would get through now. It SHALL print no peer id or link id, no link to the Session's own peer, no recipient without an open harness Session, and no task link inside a task's Session. A Session with no peer SHALL be refused with the reason. `links` SHALL be a broker operation whose lever is verified.
+
+#### Scenario: Two kinds to one address
+- **GIVEN** report and task links from abc 3's peer to r2d2 1's peer, which runs a Session
+- **WHEN** abc 3's agent runs `c3po harness links`
+- **THEN** it SHALL print `r2d2 1` with `report, task`
+- **AND** it SHALL print no peer id
+
+#### Scenario: A link an agent cannot use is not listed
+- **GIVEN** a report link from abc 3's peer to a pane that runs no harness Session
+- **WHEN** abc 3's agent runs `c3po harness links`
+- **THEN** that address SHALL NOT be listed
+
+### Requirement: A refusal names what is missing and who fixes it
+Every reason the broker gives for refusing `c3po harness send`, `inbox`, or `read` SHALL name what is missing and who fixes it, the operator with the command to run or the agent with what to change. A send to a session that is not a live managed session SHALL say `session <name> is not managed; the operator runs tesseract manage session <name>`. A send with no link SHALL name the `tesseract grant link` command that grants it. A send from a Session with no peer SHALL say why it has none and the operator command. The refusal SHALL stay the refused `message` Step with its guard and the `c3po: send refused:` line. No other error channel SHALL be added.
+
+#### Scenario: A send to an unmanaged session
+- **GIVEN** no managed session named `r2d2`
+- **WHEN** an agent sends `r2d2 1` a report
+- **THEN** the send SHALL be refused with `session r2d2 is not managed; the operator runs tesseract manage session r2d2`
+- **AND** it SHALL be a refused `message` Step with the check `address`
+
+#### Scenario: A send without a link names the grant
+- **GIVEN** no link from abc 3's peer to xyz 1's peer
+- **WHEN** abc 3's agent sends xyz 1 a report
+- **THEN** the refusal SHALL name `tesseract grant link abc 3 xyz 1 report`
+
+### Requirement: The launcher gives every harnessed agent the harness prompt
+The launcher SHALL start every harnessed agent, top-level, child, and task, with a prompt stating that its own agent-messaging tool reaches only its own subagents, that other agents are peers reached with `c3po harness send <session> <position> report|task`, that root cannot be messaged and takes no question, so when the operator wants root to act they say jfdi and the agent files it, and that `c3po harness jfdi` is for when the operator says jfdi and `c3po harness intervene` is for when the harness refuses the agent. The prompt SHALL be passed through the profile's prompt arguments ahead of the operator's arguments: Claude `--append-system-prompt`, Codex `-c developer_instructions=`, and Grok `--rules` by default, or `prompt_args` under `[agents.<name>]`. An agent whose configured binary is another program SHALL get the prompt only through `prompt_args`.
+
+#### Scenario: Claude gets the prompt
+- **WHEN** the operator runs `c3po claude --model x`
+- **THEN** claude SHALL run with `--append-system-prompt <prompt> --model x`
+
+#### Scenario: The prompt says root takes no message
+- **WHEN** any harnessed agent starts
+- **THEN** its prompt SHALL say that root cannot be messaged and that the operator says jfdi for root to act
 

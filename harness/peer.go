@@ -2,6 +2,7 @@ package harness
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -89,43 +90,111 @@ func openPeer(kind string) (string, error) {
 }
 
 // launchPeer is the peer of the tmux pane a top-level Session launches in,
-// as tesseract names it, or "" when tesseract names none or c3po has no
-// open harnessed peer of that id. A peer has at most one open Session: an
-// earlier one whose broker no longer answers is closed as abandoned, and
-// one whose broker answers refuses the launch.
-func (b *Broker) launchPeer(pane string, stderr io.Writer) (string, error) {
+// as tesseract names it, or "" and why it has none. A peer has at most one
+// open Session: an earlier one whose broker no longer answers is closed as
+// abandoned, and one whose broker answers refuses the launch.
+func (b *Broker) launchPeer(pane string, stderr io.Writer) (string, string, error) {
 	if pane == "" {
-		return "", nil
+		return "", "it started outside tmux, so it has no pane; the operator starts the agent again in a pane of a managed session", nil
 	}
 	peer, err := b.desk().PaneOwner(pane)
 	if err != nil || peer == "" {
-		return "", nil
+		return "", fmt.Sprintf("pane %s is not in a managed session; the operator runs tesseract manage session <name> for the tmux session that holds it", pane), nil
 	}
-	if n, err := countWhere("harness_peer", "id = "+q(peer)+" AND kind = 'harnessed' AND closed_at IS NULL"); err != nil || n == 0 {
-		fmt.Fprintf(stderr, "c3po: pane %s is peer %s, which c3po has no open harnessed record of; the Session has no peer\n", pane, peer)
-		return "", err
+	if n, err := countWhere("harness_peer", "id = "+q(peer)+" AND kind = 'harnessed' AND closed_at IS NULL"); err != nil {
+		return "", "", err
+	} else if n == 0 {
+		return "", fmt.Sprintf("pane %s is peer %s, which c3po has no open harnessed record of; the operator checks c3po harness peer list", pane, peer), nil
 	}
 	var rows []struct {
 		ID     string `json:"id"`
 		TaskID string `json:"task_id"`
 	}
 	if err := sqlxdb.Query("SELECT id, task_id FROM harness_session WHERE peer_id = "+q(peer)+" AND ended_at IS NULL", &rows); err != nil {
-		return "", err
+		return "", "", err
 	}
 	for _, r := range rows {
 		if answers(filepath.Join(b.Sockets, r.ID, "broker.sock")) {
-			return "", fmt.Errorf("peer %s already runs session %s; a peer has one open Session", peer, r.ID)
+			return "", "", busyPeer{peer: peer, session: r.ID}
 		}
 		t := now()
 		if err := sqlxdb.Exec(fmt.Sprintf("UPDATE harness_session SET ended_at = %d WHERE id = %s;\n"+
 			"UPDATE harness_lease SET released_at = %d WHERE session_id = %s AND released_at IS NULL;\n"+
 			"UPDATE harness_task SET ended_at = %d, status = 'abandoned' WHERE id = %s AND ended_at IS NULL",
 			t, q(r.ID), t, q(r.ID), t, q(r.TaskID))); err != nil {
-			return "", err
+			return "", "", err
 		}
 		fmt.Fprintf(stderr, "c3po: session %s of peer %s had no broker; it is closed as abandoned\n", r.ID, peer)
 	}
-	return peer, nil
+	return peer, "", nil
+}
+
+// busyPeer is a peer whose open Session's broker still answers.
+type busyPeer struct{ peer, session string }
+
+func (e busyPeer) Error() string {
+	return fmt.Sprintf("peer %s already runs session %s; a peer has one open Session", e.peer, e.session)
+}
+
+// bind gives a peerless top-level Session the peer tesseract names for its
+// pane now, so a session the operator made managed after the agent started
+// sends and reads its inbox without a restart. It returns why the Session
+// still has no peer, naming who fixes it, or "".
+func (b *Broker) bind(s *Session, stderr io.Writer) string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if s.PeerID != "" {
+		return ""
+	}
+	if s.ParentID != "" || s.RequestedBy != "" {
+		return "it is a child or task Session and acts for the peer of the Session that opened it, which has none either; c3po harness whoami there says why"
+	}
+	peer, why, err := b.launchPeer(s.Pane, stderr)
+	var busy busyPeer
+	switch {
+	case errors.As(err, &busy):
+		return fmt.Sprintf("%s; the operator ends the agent of session %s, and this Session binds on its next send", err, busy.session)
+	case err != nil:
+		return err.Error()
+	case peer == "":
+		return why
+	}
+	if err := sqlxdb.Exec(fmt.Sprintf("UPDATE harness_session SET peer_id = %s WHERE id = %s AND peer_id IS NULL", q(peer), q(s.ID))); err != nil {
+		return err.Error()
+	}
+	s.PeerID = peer
+	fmt.Fprintf(stderr, "c3po: session %s now runs as peer %s\n", s.ID, peer)
+	return ""
+}
+
+// identity is the one line that says who a Session is: its id, the peer it
+// acts for and that peer's live address, or why it has no peer.
+func (b *Broker) identity(s *Session, why string) string {
+	peer, err := sessionPeer(s.ID)
+	if err != nil {
+		return fmt.Sprintf("session %s, peer unknown: %s", s.ID, err)
+	}
+	if peer == "" {
+		return fmt.Sprintf("session %s, no peer: %s", s.ID, why)
+	}
+	where, err := b.desk().Locate(peer)
+	if err != nil || where == "" {
+		where = "no live address"
+	}
+	if peer != s.PeerID {
+		return fmt.Sprintf("session %s, acting for peer %s at %s", s.ID, peer, where)
+	}
+	return fmt.Sprintf("session %s, peer %s at %s", s.ID, peer, where)
+}
+
+// whoami is c3po harness whoami: the Session's identity line.
+func (b *Broker) whoami(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
+	if len(req.Args) != 0 {
+		fmt.Fprintln(stderr, "usage: c3po harness whoami")
+		return 2
+	}
+	fmt.Fprintln(stdout, b.identity(s, b.bind(s, stderr)))
+	return 0
 }
 
 // answers reports whether a broker listens on sock.

@@ -156,13 +156,20 @@ func (b *Broker) runRoot(run RootRun, p Profile, argv, env []string, stdin io.Re
 	return exitCode(cmd.Run())
 }
 
+// rootFacts is what every root agent is told about root.
+const rootFacts = "Root is the operator's own agent: it runs in a pane of the permanent root session, outside the harness sandbox, " +
+	"and only the operator starts it, with c3po harness root start or by releasing a jfdi or intervention request. " +
+	"Other root peers may be running in the other panes of the root session. " +
+	"Nothing reaches you with c3po harness send: no link has a root peer on either end, and a harnessed agent reaches root only " +
+	"by filing c3po harness jfdi or intervene for the operator to release."
+
 // rootPrompt is the first prompt of a run from a request.
 func rootPrompt(run RootRun, from string) string {
 	if run.Request == 0 {
-		return "You are a root agent the operator started in the root pane."
+		return "You are a root agent the operator started in the root pane. " + rootFacts
 	}
-	return fmt.Sprintf("You are a root agent in %s mode for %s request %d from %s. Write a one-line summary of what you did to the file "+
-		"named by $C3PO_ROOT_SUMMARY before you finish.\n\n%s", run.Mode, run.Kind, run.Request, from, run.Want)
+	return fmt.Sprintf("You are a root agent in %s mode for %s request %d from %s. %s Write a one-line summary of what you did to the file "+
+		"named by $C3PO_ROOT_SUMMARY before you finish.\n\n%s", run.Mode, run.Kind, run.Request, from, rootFacts, run.Want)
 }
 
 // rootEnv is the operator's environment without a Session's variables,

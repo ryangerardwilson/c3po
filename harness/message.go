@@ -80,6 +80,7 @@ func sendCommand(args []string, stdout, stderr io.Writer) int {
 // send delivers one message from the Session's peer, or records why not as
 // a refused message Step.
 func (b *Broker) send(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
+	unbound := b.bind(s, stderr)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	r, err := parseSend(req.Args)
@@ -105,20 +106,20 @@ func (b *Broker) send(s *Session, req brokerwire.Request, stdout, stderr io.Writ
 		return refuse("sender", err.Error())
 	}
 	if from == "" {
-		return refuse("sender", fmt.Sprintf("session %s runs in no peer's pane; only a peer's Session sends", s.ID))
+		return refuse("sender", fmt.Sprintf("session %s has no peer, and only a peer's Session sends: %s", s.ID, unbound))
 	}
 	if why := bodyRefusal(body); why != "" {
 		return refuse("body", why)
 	}
 	to, err := b.desk().Resolve(r.session, r.position)
 	if err != nil {
-		return refuse("address", err.Error())
+		return refuse("address", b.addressRefusal(r.session, r.position, err))
 	}
-	if why := recipientRefusal(to); why != "" {
+	if why := recipientRefusal(to, address); why != "" {
 		return refuse("recipient", why)
 	}
 	if _, ok, err := standingLink(from, to, r.kind); err != nil || !ok {
-		return refuse("link", fmt.Sprintf("no link lets %s send %s a %s; only the operator grants one", b.address(from), address, r.kind))
+		return refuse("link", b.linkRefusal(from, to, address, r.kind))
 	}
 	if why := replyRefusal(r.replyTo, from); why != "" {
 		return refuse("reply_to", why)
@@ -141,19 +142,45 @@ func (b *Broker) send(s *Session, req brokerwire.Request, stdout, stderr io.Writ
 func bodyRefusal(body []byte) string {
 	switch {
 	case len(body) == 0:
-		return "the body is empty"
+		return "the body is empty; the agent sends one with --body or on stdin"
 	case len(body) > maxBody:
-		return fmt.Sprintf("the body is %d bytes or more, over the %d-byte limit", len(body), maxBody)
+		return fmt.Sprintf("the body is %d bytes or more, over the %d-byte limit; the agent shortens it", len(body), maxBody)
 	case bytes.IndexByte(body, 0) >= 0:
-		return "the body holds a NUL byte"
+		return "the body holds a NUL byte; the agent removes it"
 	}
 	return ""
 }
 
-// recipientRefusal says why peer cannot receive a message, or "": it must
-// be an open harnessed peer with an open harness Session. A pane running
-// only a shell is refused, not queued.
-func recipientRefusal(peer string) string {
+// addressRefusal says why session position named no peer, and who fixes
+// it: the operator manages the session, or the agent picks an address.
+func (b *Broker) addressRefusal(session string, position int, err error) string {
+	n, perr := b.desk().Panes(session)
+	switch {
+	case perr != nil:
+		return fmt.Sprintf("%s %d does not resolve: %s; the operator checks tesseract list peers", session, position, err)
+	case n == 0:
+		return fmt.Sprintf("session %s is not managed; the operator runs tesseract manage session %s", session, session)
+	case position > n:
+		return fmt.Sprintf("session %s has %d panes, so there is no %s %d; the agent sends to an address c3po harness links lists", session, n, session, position)
+	}
+	return fmt.Sprintf("%s %d does not resolve: %s; the operator runs tesseract enforce row %s", session, position, err, session)
+}
+
+// linkRefusal says that no link lets from send to a message of kind, and
+// the operator's command that grants one.
+func (b *Broker) linkRefusal(from, to, address, kind string) string {
+	sender := b.address(from)
+	grant := fmt.Sprintf("c3po harness link grant %s %s %s", from, to, kind)
+	if !strings.HasPrefix(sender, "peer ") {
+		grant = fmt.Sprintf("tesseract grant link %s %s %s", sender, address, kind)
+	}
+	return fmt.Sprintf("no link lets %s send %s a %s; the operator runs %s", sender, address, kind, grant)
+}
+
+// recipientRefusal says why peer, at address, cannot receive a message,
+// and who fixes it, or "": it must be an open harnessed peer with an open
+// harness Session. A pane running only a shell is refused, not queued.
+func recipientRefusal(peer, address string) string {
 	var rows []struct {
 		Kind   string `json:"kind"`
 		Closed int64  `json:"closed_at"`
@@ -165,13 +192,13 @@ func recipientRefusal(peer string) string {
 	case err != nil:
 		return err.Error()
 	case len(rows) == 0:
-		return fmt.Sprintf("c3po has no peer %s", peer)
+		return fmt.Sprintf("%s is peer %s, which c3po has no record of; the operator checks c3po harness peer list", address, peer)
 	case rows[0].Kind != "harnessed":
-		return fmt.Sprintf("peer %s is a root peer; no message goes to root", peer)
+		return fmt.Sprintf("%s is a root peer, and no message goes to root; when the operator wants root to act, they say jfdi and the agent files c3po harness jfdi", address)
 	case rows[0].Closed != 0:
-		return fmt.Sprintf("peer %s is closed", peer)
+		return fmt.Sprintf("%s is peer %s, which is closed; the operator checks c3po harness peer list", address, peer)
 	case rows[0].Open == 0:
-		return fmt.Sprintf("peer %s runs no harness Session; a message to it is refused, not queued", peer)
+		return fmt.Sprintf("%s runs no harness Session, so a message to it is refused, not queued; the operator starts c3po claude, codex, or grok there", address)
 	}
 	return ""
 }
@@ -187,7 +214,7 @@ func replyRefusal(replyTo int, peer string) string {
 		return err.Error()
 	}
 	if n == 0 {
-		return fmt.Sprintf("message %d was not sent to this peer", replyTo)
+		return fmt.Sprintf("message %d was not sent to this peer; the agent replies to a message c3po harness inbox lists", replyTo)
 	}
 	return ""
 }
@@ -275,11 +302,21 @@ func inboxRows(peer, where string) ([]inboxRow, error) {
 	return rows, err
 }
 
+// inboxOwner reports whether s is a peer's own Session, binding a peerless
+// one first, and otherwise says why not.
+func (b *Broker) inboxOwner(s *Session, stderr io.Writer) bool {
+	why := b.bind(s, stderr)
+	if s.PeerID == "" {
+		fmt.Fprintf(stderr, "c3po: session %s has no peer, and only a peer's own Session reads the inbox: %s\n", s.ID, why)
+		return false
+	}
+	return true
+}
+
 // inbox lists the messages to the Session's peer. Only the peer's own
 // top-level Session reads its inbox.
 func (b *Broker) inbox(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
-	if s.PeerID == "" {
-		fmt.Fprintf(stderr, "c3po: session %s is not a peer's own Session; only that Session reads the inbox\n", s.ID)
+	if !b.inboxOwner(s, stderr) {
 		return 1
 	}
 	rows, err := inboxRows(s.PeerID, "")
@@ -303,8 +340,7 @@ func (b *Broker) inbox(s *Session, req brokerwire.Request, stdout, stderr io.Wri
 
 // read prints one message to the Session's peer and marks it read.
 func (b *Broker) read(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
-	if s.PeerID == "" {
-		fmt.Fprintf(stderr, "c3po: session %s is not a peer's own Session; only that Session reads the inbox\n", s.ID)
+	if !b.inboxOwner(s, stderr) {
 		return 1
 	}
 	id := 0

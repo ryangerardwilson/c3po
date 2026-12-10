@@ -30,17 +30,18 @@ const replyTail = 4000
 func (b *Broker) sendTask(s *Session, r sendRequest, body []byte, from, to, address, detail string, checks []Check,
 	refuse func(string, string) int, stdout, stderr io.Writer) int {
 	if child, err := inTaskChild(s.ID); err != nil || child {
-		return refuse("task_child", fmt.Sprintf("session %s works on a task; a task's Session sends reports, not tasks", s.ID))
+		return refuse("task_child", fmt.Sprintf("session %s works on a task, and a task's Session sends no task; the agent sends a report instead", s.ID))
 	}
 	rs, err := b.peerSession(to)
 	if err != nil {
 		return refuse("recipient", err.Error())
 	}
 	if why := b.overLimit(rs); why != "" {
-		return refuse("spawn_limit", why)
+		return refuse("spawn_limit", why+"; the operator raises [spawn] in "+ConfigPath(b.Host.Home)+", or the recipient merges or ends a child")
 	}
 	if len(rs.profile.TaskArgs) == 0 {
-		return refuse("recipient", fmt.Sprintf("agent %s has no task_args to run a task headless", rs.Agent))
+		return refuse("recipient", fmt.Sprintf("agent %s has no task_args to run a task headless; the operator sets task_args under [agents.%s] in %s",
+			rs.Agent, rs.Agent, ConfigPath(b.Host.Home)))
 	}
 	child, err := b.open(openSpec{Profile: rs.profile, Parent: rs})
 	if err != nil {
@@ -195,15 +196,6 @@ func claimRun(marker string) error {
 		return err
 	}
 	return f.Close()
-}
-
-// withPrompt is args with every "{prompt}" replaced by prompt.
-func withPrompt(args []string, prompt string) []string {
-	out := make([]string, len(args))
-	for i, a := range args {
-		out[i] = strings.ReplaceAll(a, "{prompt}", prompt)
-	}
-	return out
 }
 
 // replyBody is the report a finished task sends back: the exit status, the

@@ -54,8 +54,7 @@ func TestGrokResumeReopensTheSessionWorktree(t *testing.T) {
 	if code := l.Launch("grok", []string{"--resume", "sess1"}); code != 0 {
 		t.Fatalf("exit %d\n%s\n%s", code, out.String(), errb.String())
 	}
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) < 2 || lines[0] != wt || lines[1] != "--resume" || !strings.Contains(out.String(), "sess1") {
+	if want := wt + "\n--rules\n" + agentPrompt + "\n--resume\nsess1\n"; out.String() != want {
 		t.Fatalf("agent output %q stderr %s", out.String(), errb.String())
 	}
 	listed, err := git(w.repo, "worktree", "list")

@@ -106,7 +106,7 @@ func (l Launcher) Launch(agent string, args []string) int {
 			adopt = dir
 		}
 	}
-	peer, err := b.launchPeer(os.Getenv("TMUX_PANE"), l.Stderr)
+	peer, why, err := b.launchPeer(os.Getenv("TMUX_PANE"), l.Stderr)
 	if err != nil {
 		fmt.Fprintln(l.Stderr, "c3po: peer:", err)
 		return 1
@@ -116,6 +116,7 @@ func (l Launcher) Launch(agent string, args []string) int {
 		fmt.Fprintln(l.Stderr, "c3po: session:", err)
 		return 1
 	}
+	fmt.Fprintln(l.Stderr, b.identity(s, why))
 	if p.Name == "grok" {
 		if err := trustGrokFolder(b.Host.Home, s.Worktree); err != nil {
 			fmt.Fprintln(l.Stderr, "c3po: folder trust:", err)
@@ -161,7 +162,8 @@ func (b *Broker) runAgent(s *Session, dir string, args []string, stdin io.Reader
 		fmt.Fprintln(stderr, "c3po: credentials:", err)
 		return 1
 	}
-	cmd, err := b.confined(s, dir, env, append([]string{bin}, args...))
+	argv := append(append([]string{bin}, withPrompt(s.profile.PromptArgs, agentPrompt)...), args...)
+	cmd, err := b.confined(s, dir, env, argv)
 	if err != nil {
 		fmt.Fprintln(stderr, "c3po:", err)
 		return 1
@@ -284,6 +286,11 @@ start an agent inside the harness
   Credentials come from
   nebula crypt load <vault> ([agents.<name>] vault in the harness config).
   On exit the broker reports each file changed outside it as a bypass.
+  The launcher prints the Session's identity line, the one c3po harness
+  whoami prints, and gives the agent the harness prompt: its own messaging
+  tool reaches only its subagents, peers are reached with c3po harness
+  send, root cannot be messaged, and jfdi and intervene are how it asks
+  the operator ([agents.<name>] prompt_args in the harness config).
   Inside a Session, the same command asks the broker for a child Session.
   When c3po harness gaps names anything this kernel's Landlock cannot
   enforce, the launch is refused unless the operator passes

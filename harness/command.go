@@ -172,7 +172,8 @@ the launcher's broker, from inside a Session, and its setup outside
     its id on the pane; root for a pane of the root session. The operator
     or tesseract runs these outside every Session. c3po claude, codex, and
     grok ask tesseract resolve pane $TMUX_PANE which peer they run as and
-    record it on the Session; a peer has one open Session. peer status
+    record it on the Session, and a Session with none asks again on send,
+    inbox, read, whoami, and links; a peer has one open Session. peer status
     prints each open peer's Session, unread messages, and running task
     children, for tesseract's peer view
   c3po harness stale [--json]
@@ -192,14 +193,32 @@ the launcher's broker, from inside a Session, and its setup outside
     the child closes the sender gets a reply report with the checks and a
     summary while the recipient merges the child with c3po harness merge.
     A task's child sends no task. With no link, a recipient with no open
-    Session, or a root recipient the send is refused (inside a Session)
+    Session, or a root recipient the send is refused, and the refusal
+    names what is missing and who fixes it: "session r2d2 is not managed;
+    the operator runs tesseract manage session r2d2". A Session with no
+    peer asks tesseract which peer owns its pane again before it sends or
+    reads its inbox, so a session the operator manages after the agent
+    started sends without a restart (inside a Session)
   c3po harness inbox | read <message-id>
     list the messages to this Session's peer, or print one and mark it
     read (inside the peer's own Session)
+  c3po harness whoami
+    print who this agent is: the Session id, its peer id and live address
+    ("session <id>, peer <peer> at r2d2 1"), or why it has no peer and who
+    fixes that. The launcher prints the same line when the Session starts
+    (inside a Session)
+  c3po harness links
+    list each address this peer holds a link to and whether it allows
+    report, task, or both, one per line ("r2d2 1<TAB>report, task"). Only
+    what a send from here would get through now: no ids, no recipient
+    without an open Session, and no task link in a task's Session (inside a
+    Session)
   c3po harness jfdi <what needs doing> [--context <text>]
     file a jfdi request with the broker when the operator says jfdi; the
     pane shows it pending and nothing runs until the operator releases it
-    (inside a Session)
+    (inside a Session). Root cannot be messaged and takes no question:
+    when the operator wants root to do something, they say jfdi and the
+    agent files it here
   c3po harness intervene [--step <id>] <what the harness should allow> [--context <text>]
     file an intervention request when the harness blocks the work; the
     broker attaches this Session's latest refused Step, or the one named,
@@ -262,7 +281,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, gap)
 		}
 		return 0
-	case "spawn", "task", "merge", "lease", "release", "inbox", "read":
+	case "spawn", "task", "merge", "lease", "release", "inbox", "read", "whoami", "links":
 		return toBroker(args[0], args[1:], stdout, stderr)
 	case "send":
 		return sendCommand(args[1:], stdout, stderr)
