@@ -166,7 +166,7 @@ type tesseractConfig struct {
 // The desktop commands as they are when the config names none.
 var (
 	tesseractRun   = []string{"list desktop"}
-	tesseractStage = []string{"set", "register", "unregister", "apply desktop", "snapshot desktop", "restore desktop"}
+	tesseractStage = []string{"set", "register", "unregister", "apply desktop", "apply theme", "snapshot desktop", "restore desktop"}
 )
 
 var desktopWordRE = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)

@@ -257,7 +257,7 @@ func TestTheBrokerRefusesOtherTesseractCommands(t *testing.T) {
 func TestDesktopCommands(t *testing.T) {
 	for argv, want := range map[string]bool{
 		"set theme ember": true, "register bind SUPER+E nautilus": true, "unregister plugin x": true,
-		"list desktop": true, "apply desktop": true, "snapshot desktop": true, "restore desktop": true,
+		"list desktop": true, "apply desktop": true, "apply theme": true, "snapshot desktop": true, "restore desktop": true,
 		"apply": false, "list spaces": false, "restore": false, "space list": false, "km apply": false, "": false,
 	} {
 		if got := (Config{}).desktopCommand(strings.Fields(argv)); got != want {
@@ -370,7 +370,7 @@ func TestTesseractConfigDefaults(t *testing.T) {
 	if p, err := cfg.launcherPath(); err != nil || p != launcherScript {
 		t.Fatalf("launcher path %q %v", p, err)
 	}
-	for _, argv := range []string{"set theme ember", "register bind k c", "unregister plugin x", "apply desktop", "snapshot desktop", "restore desktop"} {
+	for _, argv := range []string{"set theme ember", "register bind k c", "unregister plugin x", "apply desktop", "apply theme", "snapshot desktop", "restore desktop"} {
 		if args := strings.Fields(argv); !cfg.stages(args) || cfg.runsAtOnce(args) {
 			t.Errorf("%q is not staged", argv)
 		}

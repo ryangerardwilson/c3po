@@ -64,8 +64,9 @@ func tesseractCommand(args []string, stdout, stderr io.Writer) int {
 // argv in the Session's deploy directory, replacing any earlier stage, and
 // prints the SHA-256 of the staged file for c3po harness tesseract apply
 // --session <id> --expect-hash <sha256>, a line it also copies to the
-// operator's clipboard. Any other tesseract command is
-// refused. The request is recorded as a run Step.
+// operator's clipboard. apply theme is staged with the Session's own theme/
+// by stageTheme. Any other tesseract command is refused. The request is
+// recorded as a run Step.
 func (b *Broker) tesseract(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
 	detail := strings.Join(append([]string{"tesseract"}, req.Args...), " ")
 	refuse := func(why string, code int) int {
@@ -96,6 +97,9 @@ func (b *Broker) tesseract(s *Session, req brokerwire.Request, stdout, stderr io
 	if err != nil {
 		return refuse(err.Error(), 1)
 	}
+	if themeCommand(req.Args) {
+		return b.stageTheme(s, req, dir, refuse, stdout, stderr)
+	}
 	argv, err := json.Marshal(req.Args)
 	if err != nil {
 		return refuse(err.Error(), 1)
@@ -119,8 +123,10 @@ func (b *Broker) tesseract(s *Session, req brokerwire.Request, stdout, stderr io
 // <id> --expect-hash <sha256>. It reads the one desktop command that
 // Session staged and refuses, running nothing, unless the SHA-256 of the
 // staged file is hash: a stage made after the operator's review is not
-// run. Then it prints the command, keeps a copy of ~/.config/hypr in the
-// deploy directory unless one is already kept, runs the command with the
+// run. For apply theme the hash also covers every file of the staged
+// theme. Then it prints the command, keeps a copy of ~/.config/hypr, or of
+// both installed themes for apply theme, in the deploy directory unless
+// one is already kept, runs the command with the
 // operator's environment in the operator's home, and returns its exit
 // status. A successful run consumes the stage; a failed one stays staged.
 // It is a run Step on the Session whose lever is reversible.
@@ -144,20 +150,37 @@ func (b *Broker) tesseractApply(id, hash string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return refuse(err.Error(), 1)
 	}
-	if err := checkStageHash(body, hash); err != nil {
+	var argv []string
+	argvErr := json.Unmarshal(body, &argv)
+	staged := body
+	theme := argvErr == nil && themeCommand(argv)
+	if theme {
+		if len(argv) != 3 || argv[2] != filepath.Join(dir, themePending) {
+			return refuse(fmt.Sprintf("%s does not hold a staged theme", pending), 1)
+		}
+		if staged, err = themeStageBytes(body, argv[2]); err != nil {
+			return refuse(err.Error(), 1)
+		}
+	}
+	if err := checkStageHash(staged, hash); err != nil {
 		return refuse(err.Error(), 1)
 	}
-	var argv []string
-	if err := json.Unmarshal(body, &argv); err != nil {
-		return refuse(fmt.Sprintf("%s: %v", pending, err), 1)
+	if argvErr != nil {
+		return refuse(fmt.Sprintf("%s: %v", pending, argvErr), 1)
 	}
 	detail = strings.Join(append([]string{"apply tesseract"}, argv...), " ")
 	if !b.Config.stages(argv) || b.Config.runsAtOnce(argv) {
 		return refuse(fmt.Sprintf("%s does not hold a staged desktop command", pending), 1)
 	}
 	fmt.Fprintln(stdout, strings.Join(argv, " "))
-	if err := backupTree(filepath.Join(b.Host.Home, ".config", "hypr"), filepath.Join(dir, tesseractHyprBackup)); err != nil {
-		return refuse("backup ~/.config/hypr: "+err.Error(), 1)
+	if theme {
+		installed, current := installedThemes(b.Host.Home)
+		err = keepThemeBackups(installed, current, dir)
+	} else if err = backupTree(filepath.Join(b.Host.Home, ".config", "hypr"), filepath.Join(dir, tesseractHyprBackup)); err != nil {
+		err = fmt.Errorf("backup ~/.config/hypr: %w", err)
+	}
+	if err != nil {
+		return refuse(err.Error(), 1)
 	}
 	code, err := b.runTesseract(argv, stdout, stderr)
 	if err != nil {
@@ -165,6 +188,9 @@ func (b *Broker) tesseractApply(id, hash string, stdout, stderr io.Writer) int {
 	}
 	if code == 0 {
 		_ = os.Remove(pending)
+		if theme {
+			_ = os.RemoveAll(argv[2])
+		}
 	}
 	checks := []Check{{Name: "tesseract", Result: "allowed"}, exitCheck(code), lever(leverReversible)}
 	if err := recordStep(s.ID, "run", "executed", detail, checks); err != nil {
