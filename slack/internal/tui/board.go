@@ -72,14 +72,23 @@ type rawSpace struct {
 	Aware  []rawItem `json:"aware"`
 }
 
-func runShow() (Board, error) {
-	bin, err := exec.LookPath("rgw-slack-quickshell-plugin")
+// deskCommand is the desk, tesseract slack, with args after slack.
+func deskCommand(ctx context.Context, args ...string) (*exec.Cmd, error) {
+	bin, err := exec.LookPath("tesseract")
 	if err != nil {
-		return Board{}, errors.New("desk unavailable")
+		return nil, errors.New("desk unavailable")
 	}
+	return exec.CommandContext(ctx, bin, append([]string{"slack"}, args...)...), nil
+}
+
+func runShow() (Board, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), showWait)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, "show").Output()
+	cmd, err := deskCommand(ctx, "show")
+	if err != nil {
+		return Board{}, err
+	}
+	out, err := cmd.Output()
 	if err != nil {
 		return Board{}, errors.New("desk unavailable")
 	}
@@ -92,13 +101,13 @@ func runDesk(wait time.Duration, action, preset, id string) error {
 }
 
 func deskCombined(wait time.Duration, args ...string) (string, error) {
-	bin, err := exec.LookPath("rgw-slack-quickshell-plugin")
-	if err != nil {
-		return "", errors.New("desk unavailable")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
+	cmd, err := deskCommand(ctx, args...)
+	if err != nil {
+		return "", err
+	}
+	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		return "", errors.New("desk timed out")
 	}
@@ -115,13 +124,12 @@ func deskCombined(wait time.Duration, args ...string) (string, error) {
 // deskOutput runs one desk command and returns stdout. A failure carries
 // stderr as one line.
 func deskOutput(wait time.Duration, args ...string) ([]byte, error) {
-	bin, err := exec.LookPath("rgw-slack-quickshell-plugin")
-	if err != nil {
-		return nil, errors.New("desk unavailable")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd, err := deskCommand(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
