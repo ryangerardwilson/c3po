@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ryangerardwilson/c3po/internal/sqlxdb"
 )
@@ -69,6 +70,38 @@ func TestNoAgentStartsJfdiWithoutTheKey(t *testing.T) {
 	t.Setenv("C3PO_SESSION", abc.ID)
 	if _, errs, code := w.operator("release", "1"); code == 0 || !strings.Contains(errs, "only the operator") {
 		t.Fatalf("release with a Session in the environment: %s", errs)
+	}
+}
+
+// The agent that filed jfdi stays on it until the root run ends or the
+// operator declines it, then prints that outcome.
+func TestWatchJFDIReportsTheOutcome(t *testing.T) {
+	w := newWorld(t)
+	abc, _ := w.peerSession("abc 3")
+	out, _, code := w.ask(abc, "", "jfdi", "add", "two", "numbers")
+	if code != 0 || !strings.Contains(out, "watch jfdi 1") {
+		t.Fatalf("jfdi: %d %s", code, out)
+	}
+	prevEvery, prevLimit := watchEvery, watchLimit
+	watchEvery = 15 * time.Millisecond
+	watchLimit = 2 * time.Second
+	t.Cleanup(func() { watchEvery, watchLimit = prevEvery, prevLimit })
+	type result struct {
+		out, errs string
+		code      int
+	}
+	ch := make(chan result, 1)
+	go func() {
+		out, errs, code := w.ask(abc, "", "watch", "jfdi", "1")
+		ch <- result{out, errs, code}
+	}()
+	time.Sleep(40 * time.Millisecond)
+	if _, errs, code := w.operator("decline", "1"); code != 0 {
+		t.Fatalf("decline: %d %s", code, errs)
+	}
+	got := <-ch
+	if got.code != 0 || !strings.Contains(got.out, "jfdi 1 declined") {
+		t.Fatalf("watch jfdi %d %q %s", got.code, got.out, got.errs)
 	}
 }
 

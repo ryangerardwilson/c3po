@@ -3,8 +3,10 @@ package harness
 import (
 	"fmt"
 	"io"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 	"github.com/ryangerardwilson/c3po/internal/sqlxdb"
@@ -185,8 +187,84 @@ func (b *Broker) fileRequest(s *Session, kind string, refusedStep int, want stri
 			fmt.Fprintf(stderr, "c3po: mark: %s\n", err)
 		}
 	}
-	fmt.Fprintf(stdout, "filed %s request %d; the operator releases or declines it with one key\n", kind, id)
+	if kind == "jfdi" {
+		fmt.Fprintf(stdout, "filed jfdi request %d; run c3po harness watch jfdi %d and tell the operator what the root agent did when it finishes\n", id, id)
+	} else {
+		fmt.Fprintf(stdout, "filed %s request %d; the operator releases or declines it with one key\n", kind, id)
+	}
 	return 0
+}
+
+// watchJFDI waits on a jfdi request this Session filed. It prints each
+// change, from pending through the root run, and returns when the run has
+// ended or the operator has declined it, with the root agent's summary.
+func (b *Broker) watchJFDI(s *Session, args []string, stdout, stderr io.Writer) int {
+	id := 0
+	if len(args) == 1 {
+		id, _ = strconv.Atoi(args[0])
+	}
+	if id < 1 {
+		fmt.Fprintln(stderr, "usage: c3po harness watch jfdi <request>")
+		return 2
+	}
+	n, err := countWhere("harness_root_request", "id = "+itoa(id)+" AND kind = 'jfdi' AND requested_by_session_id = "+q(s.ID))
+	if err != nil {
+		fmt.Fprintln(stderr, "c3po:", err)
+		return 1
+	}
+	if n == 0 {
+		fmt.Fprintf(stderr, "c3po: jfdi request %d was not filed by this session\n", id)
+		return 1
+	}
+	deadline := time.Now().Add(watchLimit)
+	last := ""
+	for {
+		rows, err := rootRequests("r.id = " + itoa(id))
+		if err != nil || len(rows) == 0 {
+			if err == nil {
+				err = fmt.Errorf("jfdi request %d is gone", id)
+			}
+			fmt.Fprintln(stderr, "c3po:", err)
+			return 1
+		}
+		runs, err := rootRuns("q.id = " + itoa(id))
+		if err != nil {
+			fmt.Fprintln(stderr, "c3po:", err)
+			return 1
+		}
+		req := rows[0]
+		var run RootRun
+		if len(runs) > 0 {
+			run = runs[len(runs)-1]
+		}
+		line := fmt.Sprintf("jfdi %d %s", id, req.Status)
+		if run.ID != 0 {
+			line = fmt.Sprintf("jfdi %d %s, root run %d", id, req.Status, run.ID)
+			if run.EndedAt != 0 {
+				line = fmt.Sprintf("jfdi %d ended, root run %d", id, run.ID)
+			}
+		}
+		if line != last {
+			fmt.Fprintln(stdout, line)
+			last = line
+		}
+		if req.Status == "declined" || req.Status == "abandoned" || run.EndedAt != 0 {
+			if run.EndedAt != 0 {
+				if summary := firstLine(filepath.Join(b.Root, "root-runs", itoa(run.ID), "summary")); summary != "" {
+					fmt.Fprintf(stdout, "summary: %s\n", summary)
+				}
+				if run.Repos != "" {
+					fmt.Fprintf(stdout, "repos: %s\n", run.Repos)
+				}
+			}
+			return 0
+		}
+		if !time.Now().Before(deadline) {
+			fmt.Fprintf(stderr, "c3po: jfdi request %d is still %s\n", id, req.Status)
+			return 1
+		}
+		time.Sleep(watchEvery)
+	}
 }
 
 // rootCommand is c3po harness root, which only the operator and tesseract

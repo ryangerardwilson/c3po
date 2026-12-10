@@ -363,13 +363,16 @@ func (b *Broker) inbox(s *Session, req brokerwire.Request, stdout, stderr io.Wri
 // reply report. Tests shorten them.
 var (
 	watchEvery = 200 * time.Millisecond
-	watchLimit = 10 * time.Minute
+	watchLimit = 2 * time.Hour
 )
 
 // watch waits until a report answering message id is in this Session's
 // inbox, prints it, and marks it read. The sender runs it after an ask so
 // the operator hears the answer in the same turn.
 func (b *Broker) watch(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
+	if len(req.Args) >= 1 && req.Args[0] == "jfdi" {
+		return b.watchJFDI(s, req.Args[1:], stdout, stderr)
+	}
 	peer := b.inboxOwner(s, stderr)
 	if peer == "" {
 		return 1
