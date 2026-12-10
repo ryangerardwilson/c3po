@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // Desk is every question c3po asks tesseract, which owns the layout. c3po
@@ -45,7 +46,31 @@ type Desk interface {
 	StartRoot(peer, mode string, argv []string) error
 	// EndRoot gives the root peer's pane back its free look.
 	EndRoot(peer string) error
+	// PaneSession is where a pane sits, read from tmux now.
+	PaneSession(pane string) (Place, error)
+	// Manage makes the live tmux session a managed work session.
+	Manage(session string) error
+	// StampPane is the pane's peer id, stamping it when its managed
+	// session's row has none for it.
+	StampPane(pane string) (string, error)
+	// StartSession makes a detached managed work session for dir and runs
+	// argv in its pane with env added, and returns its name. With attach,
+	// this process becomes the session's tmux client instead and does not
+	// return unless that fails.
+	StartSession(dir string, env, argv []string, attach bool) (string, error)
 }
+
+// Place is the tmux session a pane sits in: its name, its managed kind
+// (work, root, or "" when unmanaged), and the pid of the pane's first
+// process.
+type Place struct {
+	Session string
+	Kind    string
+	PID     int
+}
+
+// rootSessionName is the permanent root session tesseract keeps.
+const rootSessionName = "root"
 
 // tesseractDesk runs the tesseract on the operator's PATH, skipping the
 // Session shims, with the operator's environment.
@@ -84,7 +109,7 @@ func tesseractBinary(path string) (string, error) {
 	for _, dir := range filepath.SplitList(path) {
 		candidate := filepath.Join(dir, "tesseract")
 		info, err := os.Stat(candidate)
-		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 || isShim(candidate) || isAccountWrapper(candidate) {
+		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 || isDispatcher(candidate) || isShim(candidate) || isAccountWrapper(candidate) {
 			continue
 		}
 		if tesseractApp(candidate) {
@@ -162,6 +187,59 @@ func (d tesseractDesk) StartRoot(peer, mode string, argv []string) error {
 func (d tesseractDesk) EndRoot(peer string) error {
 	_, err := d.run("end", "root", peer)
 	return err
+}
+
+func (d tesseractDesk) PaneSession(pane string) (Place, error) {
+	out, err := d.run("resolve", "session", pane)
+	if err != nil {
+		return Place{}, err
+	}
+	f := strings.Split(out, "\t")
+	if len(f) != 3 || f[0] == "" {
+		return Place{}, fmt.Errorf("tesseract resolve session %s printed %q", pane, out)
+	}
+	pid, err := strconv.Atoi(f[2])
+	if err != nil {
+		return Place{}, fmt.Errorf("tesseract resolve session %s printed %q", pane, out)
+	}
+	if f[1] == "-" {
+		f[1] = ""
+	}
+	return Place{Session: f[0], Kind: f[1], PID: pid}, nil
+}
+
+func (d tesseractDesk) Manage(session string) error {
+	_, err := d.run("manage", "session", session)
+	return err
+}
+
+func (d tesseractDesk) StampPane(pane string) (string, error) {
+	return d.run("stamp", "pane", pane)
+}
+
+func (d tesseractDesk) StartSession(dir string, env, argv []string, attach bool) (string, error) {
+	args := []string{"start", "session", dir}
+	if attach {
+		args = append(args, "--attach")
+	}
+	for _, kv := range env {
+		args = append(args, "--env", kv)
+	}
+	args = append(append(args, "--"), argv...)
+	if attach {
+		bin, err := tesseractBinary(envValue(d.env, "PATH"))
+		if err != nil {
+			return "", err
+		}
+		err = syscall.Exec(bin, append([]string{"tesseract"}, args...), d.env)
+		return "", fmt.Errorf("exec tesseract: %w", err)
+	}
+	out, err := d.run(args...)
+	if err != nil {
+		return "", err
+	}
+	name, _, _ := strings.Cut(out, "\t")
+	return name, nil
 }
 
 // desk is the broker's Desk: Broker.Desk when a test set one, else

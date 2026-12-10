@@ -17,6 +17,7 @@ import (
 
 	"github.com/ryangerardwilson/c3po/harness/internal/landlock"
 	"github.com/ryangerardwilson/c3po/internal/brokerwire"
+	"golang.org/x/term"
 )
 
 // NewBroker is the broker for this machine: the running c3po binary, the
@@ -60,8 +61,8 @@ func Agent(name string) func([]string, io.Writer, io.Writer) int {
 			fmt.Fprintln(stderr, "c3po:", err)
 			return 1
 		}
-		l := Launcher{Broker: b, Dir: dir, Stdin: os.Stdin, Stdout: stdout, Stderr: stderr}
-		return l.Launch(name, args)
+		l := Launcher{Broker: b, Dir: dir, Stdin: os.Stdin, Stdout: stdout, Stderr: stderr, Attach: term.IsTerminal(int(os.Stdout.Fd()))}
+		return l.Start(name, args)
 	}
 }
 
@@ -71,6 +72,15 @@ the launcher's broker, from inside a Session, and its setup outside
   c3po harness shims <dir>
     write the claude, codex, and grok shims into dir; with dir first on
     PATH the bare names run c3po claude, c3po codex, and c3po grok
+  c3po harness dispatchers [<dir>]
+    write Omarchy's account dispatchers for each installed claude, codex,
+    and grok into dir, ~/.local/state/omarchy/agent-accounts/bin by
+    default, which leads the operator's PATH: each sets CLAUDE_CONFIG_DIR,
+    CODEX_HOME, or GROK_HOME from omarchy-agent-account-home when it is
+    unset, as Omarchy's own does, and then runs c3po claude, codex, or
+    grok, so a bare name starts a managed session. install.sh runs it.
+    omarchy-agent-account-dispatch writes Omarchy's back, and the next
+    install writes these again (outside every Session)
   c3po harness spawn <agent> [--writable <path>]... [--lease <kind>:<name>]... [-- args...]
     ask the broker for a child Session (inside a Session)
   c3po harness task --repo <path> [--base <rev>] [--read-only] <agent> [-- args...]
@@ -171,7 +181,8 @@ the launcher's broker, from inside a Session, and its setup outside
     tesseract opens a peer for each pane of a managed session and stamps
     its id on the pane; root for a pane of the root session. The operator
     or tesseract runs these outside every Session. c3po claude, codex, and
-    grok ask tesseract resolve pane $TMUX_PANE which peer they run as and
+    grok ask tesseract resolve session $TMUX_PANE where they run, and
+    tesseract resolve pane $TMUX_PANE which peer they run as, and
     record it on the Session, and a Session with none asks again on send,
     inbox, read, reply, tasks, whoami, and links. A Session the store
     already names a peer for keeps it, and a Session never counts as the
@@ -295,6 +306,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "shims":
 		return shimsCommand(args[1:], stdout, stderr)
+	case "dispatchers":
+		return dispatchersCommand(args[1:], stdout, stderr)
 	case "gaps":
 		fmt.Fprintf(stdout, "landlock abi %d\n", landlock.ABI())
 		for _, gap := range landlock.Gaps() {
@@ -347,7 +360,7 @@ func toBroker(op string, args []string, stdout, stderr io.Writer) int {
 
 // toBrokerWith is toBroker with bytes for the request's stdin.
 func toBrokerWith(op string, args []string, stdin []byte, stdout, stderr io.Writer) int {
-	sock := brokerwire.Socket()
+	sock := brokerwire.PeerSocket()
 	if sock == "" {
 		fmt.Fprintf(stderr, "c3po harness %s: not inside a harness Session; it must be run inside one\n", op)
 		return 1

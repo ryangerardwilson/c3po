@@ -255,6 +255,13 @@ func migrations() []migration {
 		// made again after the copy. Rollback: the previous binary never
 		// writes an ask.
 		{22, "harness-ask", harnessAsk},
+		// An agent the operator starts in the root session is a Session
+		// that names its root peer, so the two triggers that let a
+		// top-level Session name only a harnessed peer are made again to
+		// let it name a root one too. A child still names none. Dropping
+		// and making a trigger is safe to apply twice. Rollback: the
+		// previous binary writes no root peer on a Session.
+		{23, "harness-session-root-peer", harnessSessionRootPeer},
 	}
 }
 
@@ -534,6 +541,18 @@ const harnessSessionRules = "" +
 	"CREATE TRIGGER IF NOT EXISTS harness_session_peer_kept BEFORE UPDATE OF peer_id ON harness_session " +
 	"WHEN NEW.peer_id IS NOT NULL AND (NEW.parent_id IS NOT NULL OR (SELECT kind FROM harness_peer WHERE id = NEW.peer_id) IS NOT 'harnessed') " +
 	"BEGIN SELECT RAISE(ABORT, 'only a top-level session names a peer, and only a harnessed one'); END"
+
+// harnessSessionRootPeer lets a top-level Session name a harnessed or a
+// root peer.
+const harnessSessionRootPeer = "" +
+	"DROP TRIGGER IF EXISTS harness_session_peer;\n" +
+	"DROP TRIGGER IF EXISTS harness_session_peer_kept;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_session_peer BEFORE INSERT ON harness_session " +
+	"WHEN NEW.peer_id IS NOT NULL AND (NEW.parent_id IS NOT NULL OR COALESCE((SELECT kind FROM harness_peer WHERE id = NEW.peer_id), '') NOT IN ('harnessed', 'root')) " +
+	"BEGIN SELECT RAISE(ABORT, 'only a top-level session names a peer, and only a harnessed or root one'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_session_peer_kept BEFORE UPDATE OF peer_id ON harness_session " +
+	"WHEN NEW.peer_id IS NOT NULL AND (NEW.parent_id IS NOT NULL OR COALESCE((SELECT kind FROM harness_peer WHERE id = NEW.peer_id), '') NOT IN ('harnessed', 'root')) " +
+	"BEGIN SELECT RAISE(ABORT, 'only a top-level session names a peer, and only a harnessed or root one'); END"
 
 const harnessStepPublish = "" +
 	"CREATE TEMP TABLE harness_step_keep AS SELECT id, session_id, action, attempted_at, outcome, detail FROM harness_step;\n" +

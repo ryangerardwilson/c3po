@@ -158,7 +158,7 @@ func (b *Broker) runRoot(run RootRun, p Profile, argv, env []string, stdin io.Re
 
 // rootFacts is what every root agent is told about root.
 const rootFacts = "Root is the operator's own agent: it runs in a pane of the permanent root session, outside the harness sandbox, " +
-	"and only the operator starts it, with c3po harness root start or by releasing a jfdi or intervention request. " +
+	"and only the operator starts it: by typing claude, codex, or grok in a root pane, with c3po harness root start, or by releasing a jfdi or intervention request. " +
 	"Other root peers may be running in the other panes of the root session. " +
 	"Nothing reaches you with c3po harness send: no link has a root peer on either end, and a harnessed agent reaches root only " +
 	"by filing c3po harness jfdi or intervene for the operator to release."

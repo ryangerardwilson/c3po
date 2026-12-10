@@ -2,11 +2,12 @@
 
 ### Requirement: The launcher is the only way an agent starts
 
-`c3po claude`, `c3po codex`, and `c3po grok` SHALL be the only way an agent starts. PATH shims SHALL make the bare names `claude`, `codex`, and `grok` resolve to `c3po claude`, `c3po codex`, and `c3po grok`, with the remaining arguments unchanged. The launcher SHALL fetch the agent's credentials through nebula crypt on the broker side and SHALL place them only in the environment of the agent it starts. An agent started outside the launcher MUST NOT receive credentials. The 1Password service account token and the git signing key MUST NOT be visible inside a sandbox.
+`c3po claude`, `c3po codex`, and `c3po grok` SHALL be the only way an agent starts. PATH shims SHALL make the bare names `claude`, `codex`, and `grok` resolve to `c3po claude`, `c3po codex`, and `c3po grok`, with the remaining arguments unchanged. Outside the root tmux session the agent starts confined in a managed session; in the root session it is recorded and unconfined (requirements "A start outside root is a managed, confined Session" and, in harness-root, "An agent started in the root session is recorded and unconfined"). The launcher SHALL fetch the agent's credentials through nebula crypt on the broker side and SHALL place them only in the environment of the agent it starts. An agent started outside the launcher MUST NOT receive credentials. The 1Password service account token and the git signing key MUST NOT be visible inside a sandbox.
 
 #### Scenario: A bare name goes through the launcher
 
 - **GIVEN** the PATH shims are installed
+- **AND** the shell is not in the root tmux session
 - **WHEN** the operator runs `codex resume <thread_id>` in a shell
 - **THEN** `c3po codex resume <thread_id>` SHALL run
 - **AND** the agent SHALL start inside a sandbox with its credentials
@@ -283,7 +284,7 @@ When the agent exits, the broker SHALL compare the hash of each file in the Sess
 
 ### Requirement: Child sessions are created by the broker
 
-A child Session SHALL be created by the broker, not by a process inside the sandbox. Inside a sandbox the shim SHALL detect that it runs in a Session and SHALL ask the broker for a child Session. The child SHALL have `parent_id` set to the requesting Session and SHALL have the same Task as its parent. Its writable paths and leases SHALL fall inside its parent's, and the broker MUST refuse a child that would be wider. Limits on depth, fan-out, and budget SHALL be the three numbers the operator sets under `[spawn]` in the harness config; none is built in, a missing `[spawn]` or a zero limit MUST refuse every spawn, and the broker MUST refuse a spawn past them. The spawn SHALL be a recorded Step. When a child closes, the broker SHALL reconcile it and run its checks and SHALL give that result to the parent alongside the child's own summary. Merging a child's branch into its parent's worktree SHALL be a Step through the broker, verified on the merged result.
+A child Session SHALL be created by the broker, not by a process inside the sandbox. Inside a sandbox the shim SHALL detect that it runs in a Session and SHALL ask the broker for a child Session. The child SHALL have `parent_id` set to the requesting Session and SHALL have the same Task as its parent. The writable paths and leases its parent grants it SHALL fall inside the parent's, and the broker MUST refuse a child that would be wider in them. The child's own agent state is not a grant from its parent and need not fall inside the parent's, and another agent's state stays hidden from both (requirement "A child's own agent state is not its parent's grant"). Limits on depth, fan-out, and budget SHALL be the three numbers the operator sets under `[spawn]` in the harness config; none is built in, a missing `[spawn]` or a zero limit MUST refuse every spawn, and the broker MUST refuse a spawn past them. The spawn SHALL be a recorded Step. When a child closes, the broker SHALL reconcile it and run its checks and SHALL give that result to the parent alongside the child's own summary. Merging a child's branch into its parent's worktree SHALL be a Step through the broker, verified on the merged result.
 
 #### Scenario: A worker inherits its parent's task
 
@@ -294,8 +295,9 @@ A child Session SHALL be created by the broker, not by a process inside the sand
 
 #### Scenario: A wider child is refused
 
-- **WHEN** a Session asks for a child with a writable path or a lease outside its own
+- **WHEN** a Session asks for a child with a `--writable` path or a lease outside its own
 - **THEN** the broker MUST refuse the child
+- **AND** a child of another agent, whose own agent state the parent cannot write, SHALL NOT be refused for that state alone
 
 #### Scenario: A spawn past the limit is refused
 

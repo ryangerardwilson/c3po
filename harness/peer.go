@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
 
 	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 	"github.com/ryangerardwilson/c3po/internal/sqlxdb"
@@ -110,25 +109,12 @@ func (b *Broker) launchPeer(pane, self string, stderr io.Writer) (string, string
 	} else if n == 0 {
 		return "", fmt.Sprintf("pane %s is peer %s, which c3po has no open harnessed record of; the operator checks c3po harness peer list", pane, peer), nil
 	}
-	var rows []struct {
-		ID     string `json:"id"`
-		TaskID string `json:"task_id"`
-	}
-	if err := sqlxdb.Query("SELECT id, task_id FROM harness_session WHERE peer_id = "+q(peer)+" AND ended_at IS NULL AND id <> "+q(self), &rows); err != nil {
+	live, err := b.liveSessionOf(peer, self, stderr)
+	if err != nil {
 		return "", "", err
 	}
-	for _, r := range rows {
-		if answers(filepath.Join(b.Sockets, r.ID, "broker.sock")) {
-			return "", "", busyPeer{peer: peer, session: r.ID}
-		}
-		t := now()
-		if err := sqlxdb.Exec(fmt.Sprintf("UPDATE harness_session SET ended_at = %d WHERE id = %s;\n"+
-			"UPDATE harness_lease SET released_at = %d WHERE session_id = %s AND released_at IS NULL;\n"+
-			"UPDATE harness_task SET ended_at = %d, status = 'abandoned' WHERE id = %s AND ended_at IS NULL",
-			t, q(r.ID), t, q(r.ID), t, q(r.TaskID))); err != nil {
-			return "", "", err
-		}
-		fmt.Fprintf(stderr, "c3po: session %s of peer %s had no broker; it is closed as abandoned\n", r.ID, peer)
+	if live != "" {
+		return "", "", busyPeer{peer: peer, session: live}
 	}
 	return peer, "", nil
 }

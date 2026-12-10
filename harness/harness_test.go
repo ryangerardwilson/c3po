@@ -71,6 +71,13 @@ func newWorld(t *testing.T) *world {
 	t.Setenv("SQLX_RUNTIME", "")
 	t.Setenv("C3PO_BROKER", "")
 	t.Setenv("C3PO_SESSION", "")
+	t.Setenv("C3PO_ROOT_BROKER", "")
+	// No test reaches the operator's tmux or Omarchy's account helper.
+	t.Setenv("TMUX", "")
+	t.Setenv("TMUX_PANE", "")
+	saved := accountHome
+	accountHome = func(string, []string) (string, bool) { return "", false }
+	t.Cleanup(func() { accountHome = saved })
 	w := &world{t: t, repo: newRepo(t, map[string]string{"a.txt": "one\n", "b.txt": "b\n"}), home: t.TempDir(), run: t.TempDir()}
 	w.token = filepath.Join(w.home, ".config", "c3po", "pass", "service-account-token")
 	writeFile(t, w.token, "ops_secret_token\n")

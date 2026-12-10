@@ -38,9 +38,13 @@ type Session struct {
 	// PeerID is the tesseract pane this top-level Session runs in, or "".
 	PeerID string
 	// Extra are writable paths the parent granted the child.
-	Extra   []string
-	profile Profile
-	ended   bool
+	Extra []string
+	// Unconfined is an agent the operator started in the root session: no
+	// sandbox and no worktree, and its broker answers only its peer
+	// commands.
+	Unconfined bool
+	profile    Profile
+	ended      bool
 }
 
 // openSpec is what a new Session is made from. Repo is the git root for a
@@ -73,6 +77,7 @@ func newID() string {
 // top-level Session starts a Task; a child shares its parent's Task, and
 // its scratch and build directories sit inside its parent's scratch.
 func (b *Broker) open(o openSpec) (*Session, error) {
+	o.Profile = accountProfile(o.Profile, withAccount(o.Profile.Name, b.Env))
 	id := newID()
 	s := &Session{ID: id, Agent: o.Profile.Name, Repo: o.Repo, Pane: o.Pane, PeerID: o.Peer, Extra: o.Extra, ReadOnly: o.ReadOnly, profile: o.Profile}
 	if r := o.Requester; r != nil {

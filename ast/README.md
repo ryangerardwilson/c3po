@@ -136,7 +136,8 @@ rgw-ast [--root <path>] cut [--json] [path]
   or `none`.
 - `doctor` `enforcement_status: degraded` means the hook or the agents block
   is not ready. A correct trace does not clear it.
-- `version` on a dirty build includes `-dirty` and a source hash.
+- `version` prints the semantic version alone. `version --json` reports the
+  commit, `-dirty` on a dirty build, and a source hash beside it.
 - Trusted generators (OpenSpec, etc.) must run as `c3po ast exec -- ...`; global
   `generators.allow` entries are exact token prefixes matched from argv[0].
 - The hook judges each write by its target, not the session directory. A
@@ -183,7 +184,8 @@ just install rgw-ast        # from ~; same as Apps/rgw-ast/install.sh from Apps/
 ```
 
 The binary goes to `~/.local/bin/rgw-ast` (or `$RGW_AST_INSTALL_DIR`) and is
-stamped with the commit, `-dirty` when this app's tree has uncommitted changes:
+stamped with the commit, `-dirty` when this app's tree has uncommitted changes.
+The commit is reported beside the version, never in it:
 
 ```bash
 rgw-ast version --json

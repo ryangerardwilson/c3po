@@ -21,6 +21,7 @@ Installs to \$C3PO_INSTALL_DIR or ~/.local/bin.
 Builds a temp binary first and installs it only when its c3po version check passes.
 Links rgw-ast to the same binary, removes xl, cx, and complexity links that point at it, and removes a managed nlp launcher.
 Removes ~/.local/bin/notify and installs the ryan.notify omarchy-shell plugin.
+Writes the Omarchy account dispatchers for claude, codex, and grok so the bare names run c3po.
 EOF
 }
 
@@ -141,8 +142,19 @@ install_from_source() {
   remove_retired_nlp
   remove_retired_notify
   install_notify_plugin "$source_path"
+  install_agent_dispatchers
   "$INSTALL_DIR/$APP" version
   retire_snapshot_timer
+}
+
+# install_agent_dispatchers makes the bare claude, codex, and grok select
+# their Omarchy account and then run c3po claude, codex, or grok, so each
+# starts in a managed session. A machine without Omarchy's account helper
+# keeps its PATH as it is.
+install_agent_dispatchers() {
+  command -v omarchy-agent-account-home >/dev/null 2>&1 || return 0
+  "$INSTALL_DIR/$APP" harness dispatchers ||
+    printf 'Warning: the agent dispatchers were not written; claude, codex, and grok do not go through c3po\n' >&2
 }
 
 # retire_snapshot_timer removes c3po-snapshot.timer. nebula keep backs the

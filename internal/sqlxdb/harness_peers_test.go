@@ -88,12 +88,44 @@ func TestHarnessPeersKeepsSessions(t *testing.T) {
 	}
 	refused(t, path, session("s3", "NULL", "'p1'"), "a peer opened a second session")
 	refused(t, path, session("s4", "'s1'", "'p1'"), "a child named a peer")
-	refused(t, path, session("s5", "NULL", "'r1'"), "a session named a root peer")
 	refused(t, path, session("s6", "NULL", "'nope'"), "a session named a peer that does not exist")
 	refused(t, path, session("s7", "'s9'", "NULL"), "a child joined a task through a parent that does not exist")
 	if err := sqliteExec(path, "UPDATE harness_session SET ended_at = 9 WHERE id = 's1';\n"+session("s8", "NULL", "'p1'")); err != nil {
 		t.Fatalf("a peer whose session ended could not open another: %v", err)
 	}
+}
+
+// Version 23 lets a top-level Session name a root peer, the operator's
+// agent in the root session. Before it a root peer is refused; after it a
+// top-level Session names one, a child still names none, a peer that does
+// not exist or is neither harnessed nor root is still refused, and a
+// root peer still has one open Session. It is safe to apply twice.
+func TestHarnessSessionRootPeer(t *testing.T) {
+	path := migrateTo(t, 22)
+	session := func(id, parent, peer string) string {
+		return "INSERT INTO harness_session(id, task_id, agent, parent_id, repo, worktree, branch, base, scratch_dir, build_dir, started_at, peer_id) " +
+			"VALUES ('" + id + "', 't1', 'claude', " + parent + ", '/r', '/w" + id + "', '', '', '/s', '/b', 3, " + peer + ")"
+	}
+	if err := sqliteExec(path, "INSERT INTO harness_task(id, repo, requested_at, status) VALUES ('t1', '/r', 1, 'running');\n"+
+		"INSERT INTO harness_peer(id, kind, opened_at) VALUES ('p1', 'harnessed', 1), ('r1', 'root', 1)"); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, path, session("s0", "NULL", "'r1'"), "a session named a root peer before version 23")
+	if err := migrate(path); err != nil {
+		t.Fatal(err)
+	}
+	rerun(t, path, 23)
+	rerun(t, path, 23)
+	if err := sqliteExec(path, session("s1", "NULL", "'r1'")+";\n"+session("s2", "NULL", "'p1'")+";\n"+session("s3", "'s1'", "NULL")); err != nil {
+		t.Fatalf("a top-level session could not name its root peer: %v", err)
+	}
+	refused(t, path, session("s4", "'s1'", "'r1'"), "a child named a root peer")
+	refused(t, path, session("s5", "NULL", "'r1'"), "a root peer opened a second session")
+	refused(t, path, session("s6", "NULL", "'nope'"), "a session named a peer that does not exist")
+	refused(t, path, "UPDATE harness_session SET peer_id = 'r1' WHERE id = 's3'", "a child took a root peer")
+	wantJSON(t, path, "SELECT id, parent_id, peer_id FROM harness_session ORDER BY id",
+		`[{"id":"s1","parent_id":null,"peer_id":"r1"},{"id":"s2","parent_id":null,"peer_id":"p1"},{"id":"s3","parent_id":"s1","peer_id":null}]`)
+	noDanglingKeys(t, path)
 }
 
 // Version 17 adds links, messages, and receipts. A link joins two

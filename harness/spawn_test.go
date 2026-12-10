@@ -2,6 +2,7 @@ package harness
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -99,40 +100,83 @@ func TestSpawnPastTheLimitIsRefused(t *testing.T) {
 	}
 }
 
-// A child that could write or lease outside its parent is refused.
+// A child the parent would grant a path or lease outside its own is
+// refused: /etc, another repo, a lease the parent does not hold, or another
+// agent's state. The child's own agent state is not a grant and is not asked
+// about.
 func TestAWiderChildIsRefused(t *testing.T) {
 	w := newWorld(t)
 	w.broker.Config.Spawn = Limits{Depth: 2, FanOut: 5, Budget: 5}
-	parent := w.session()
-	for _, req := range []brokerwire.Request{
-		spawnReq("claude", "--writable", "/etc", "--", "-c", "true"),
-		spawnReq("claude", "--lease", "database:notheld", "--", "-c", "true"),
-		spawnReq("codex", "--", "exec", "hi"),
-	} {
-		var out, errb bytes.Buffer
-		if code := w.broker.spawn(parent, req, &out, &errb); code != 1 || !strings.Contains(errb.String(), "spawn refused") {
-			t.Fatalf("%v: %d %s", req.Args, code, errb.String())
-		}
-	}
-	if n, _ := countWhere("harness_session", "parent_id = "+q(parent.ID)); n != 0 {
-		t.Fatalf("%d children were created", n)
-	}
-	// A Grok parent cannot start Claude, whose state ~/.claude is outside
-	// the Grok set, or a child that writes another repo.
-	grok := w.sessionOf("grok")
 	other := newRepo(t, map[string]string{"f.txt": "f\n"})
-	for _, req := range []brokerwire.Request{
-		spawnReq("claude", "--", "-c", "true"),
-		spawnReq("grok", "--writable", other, "--", "-c", "true"),
-	} {
-		var out, errb bytes.Buffer
-		if code := w.broker.spawn(grok, req, &out, &errb); code != 1 || !strings.Contains(errb.String(), "spawn refused") {
-			t.Fatalf("grok %v: %d %s", req.Args, code, errb.String())
+	for _, agent := range []string{"claude", "grok"} {
+		parent := w.sessionOf(agent)
+		for _, req := range []brokerwire.Request{
+			spawnReq("claude", "--writable", "/etc", "--", "-c", "true"),
+			spawnReq("claude", "--writable", other, "--", "-c", "true"),
+			spawnReq("grok", "--writable", other, "--", "-c", "true"),
+			spawnReq("claude", "--lease", "database:notheld", "--", "-c", "true"),
+			spawnReq("claude", "--writable", filepath.Join(w.home, ".grok"), "--", "-c", "true"),
+		} {
+			var out, errb bytes.Buffer
+			if code := w.broker.spawn(parent, req, &out, &errb); code != 1 || !strings.Contains(errb.String(), "spawn refused") {
+				t.Fatalf("%s %v: %d %s", agent, req.Args, code, errb.String())
+			}
+			assertRefused(t, parent, "spawn", "spawn_scope")
 		}
-		assertRefused(t, grok, "spawn", "spawn_scope")
+		if n, _ := countWhere("harness_session", "parent_id = "+q(parent.ID)); n != 0 {
+			t.Fatalf("%d %s children were created", n, agent)
+		}
 	}
-	if n, _ := countWhere("harness_session", "parent_id = "+q(grok.ID)); n != 0 {
-		t.Fatalf("%d grok children were created", n)
+}
+
+// A Grok Session starts Claude. The child writes ~/.claude and can neither
+// read nor write ~/.grok, and the Grok parent still cannot read ~/.claude.
+func TestAGrokSessionSpawnsClaude(t *testing.T) {
+	needLandlock(t)
+	w := newWorld(t)
+	w.broker.Config.Spawn = Limits{Depth: 1, FanOut: 2, Budget: 2}
+	writeFile(t, filepath.Join(w.home, ".grok", "auth.json"), "{}\n")
+	grok := w.sessionOf("grok")
+	mine, theirs := filepath.Join(w.home, ".claude", "history.jsonl"), filepath.Join(w.home, ".grok")
+	script := "echo child >> " + mine + " && ! cat " + filepath.Join(theirs, "auth.json") + " && ! touch " + filepath.Join(theirs, "child.txt")
+	var out, errb bytes.Buffer
+	if code := w.broker.spawn(grok, spawnReq("claude", "--", "-c", script), &out, &errb); code != 0 {
+		t.Fatalf("grok spawning claude %d: %s %s", code, out.String(), errb.String())
+	}
+	if readFile(t, mine) != "child\n" {
+		t.Fatal("the claude child did not write ~/.claude")
+	}
+	if _, err := os.Stat(filepath.Join(theirs, "child.txt")); err == nil {
+		t.Fatal("the claude child wrote ~/.grok")
+	}
+	if out, code := w.inside(grok, grok.Worktree, "cat", mine); code == 0 {
+		t.Fatalf("the grok parent read ~/.claude: %s", out)
+	}
+	if n, err := countWhere("harness_step", "session_id = "+q(grok.ID)+" AND action = 'spawn' AND outcome = 'executed'"); err != nil || n != 1 {
+		t.Fatalf("spawn steps %d %v", n, err)
+	}
+}
+
+// A Claude Session starts Grok on the same terms: the child writes ~/.grok
+// and cannot read ~/.claude.
+func TestAClaudeSessionSpawnsGrok(t *testing.T) {
+	needLandlock(t)
+	w := newWorld(t)
+	w.broker.Config.Spawn = Limits{Depth: 1, FanOut: 2, Budget: 2}
+	w.broker.Config.Agents["grok"] = agentConfig{Binary: "/bin/sh"}
+	claude := w.session()
+	mine := filepath.Join(w.home, ".grok", "sessions", "child.jsonl")
+	writeFile(t, mine, "")
+	script := "echo child >> " + mine + " && ! cat " + filepath.Join(w.home, ".claude", "settings.json") + " && ! touch " + filepath.Join(w.home, ".claude", "child.txt")
+	var out, errb bytes.Buffer
+	if code := w.broker.spawn(claude, spawnReq("grok", "--", "-c", script), &out, &errb); code != 0 {
+		t.Fatalf("claude spawning grok %d: %s %s", code, out.String(), errb.String())
+	}
+	if readFile(t, mine) != "child\n" {
+		t.Fatal("the grok child did not write ~/.grok")
+	}
+	if _, err := os.Stat(filepath.Join(w.home, ".claude", "child.txt")); err == nil {
+		t.Fatal("the grok child wrote ~/.claude")
 	}
 }
 

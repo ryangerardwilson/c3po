@@ -29,6 +29,14 @@ type fakeDesk struct {
 	// notices; askErr makes Ask fail.
 	asks   []string
 	askErr error
+	// places is where each pane sits; managed are the sessions Manage
+	// made managed, and manageErr makes it fail. stamps is the peer
+	// StampPane stamps on a pane; starts are the StartSession calls.
+	places    map[string]Place
+	managed   []string
+	manageErr error
+	stamps    map[string]string
+	starts    []startCall
 }
 
 func (d *fakeDesk) Ask(peer, line string) error {

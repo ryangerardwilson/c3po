@@ -2,7 +2,7 @@ package version
 
 // Version is the semantic version, stamped at build/release time.
 // Source defaults are replaced via -ldflags when building releases or install.sh.
-var Version = "1.6.0"
+var Version = "3.1.0"
 
 // Commit is the short git SHA when available (ldflags).
 // A dirty checkout is stamped with a "-dirty" suffix so it cannot be
@@ -20,13 +20,8 @@ func Dirty() bool {
 	return len(Commit) > 6 && Commit[len(Commit)-6:] == "-dirty"
 }
 
-// String returns a human-readable version line.
+// String returns the version line: the semantic version alone. Commit is
+// reported beside it by version --json, never appended to it.
 func String() string {
-	if Commit == "" {
-		return Version
-	}
-	if Version == "0.0.0-dev" || Version == "0.0.0" {
-		return Version + "+" + Commit
-	}
-	return Version + "+" + Commit
+	return Version
 }

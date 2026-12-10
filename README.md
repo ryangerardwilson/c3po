@@ -53,16 +53,17 @@ repo = "<another repository a Session may ask to work on>"
 agents = ["claude"]
 ```
 
-Make the bare agent names go through the harness by writing the shims to a directory that comes first on `PATH`:
+`install.sh` makes the bare agent names go through the harness: it writes Omarchy's account dispatchers in `~/.local/state/omarchy/agent-accounts/bin`, which lead `PATH`. Each selects the Omarchy account, as Omarchy's own dispatcher does, and then runs `c3po claude`, `c3po codex`, or `c3po grok`. Omarchy writes its own dispatchers back when it installs or removes an agent; the next c3po install writes these again. Without Omarchy, write plain shims to a directory that comes first on `PATH`:
 
 ```sh
+c3po harness dispatchers
 c3po harness shims <dir>
 ```
 
-Start an agent from inside a git repository:
+Start an agent from inside a git repository by its name:
 
 ```sh
-c3po claude
+claude
 ```
 
 ## Usage
@@ -74,6 +75,15 @@ c3po claude [args...]
 c3po codex [args...]
 c3po grok [args...]
 ```
+
+`claude`, `codex`, and `grok` are these commands. Where the agent runs depends on the tmux session, which c3po asks tesseract about:
+
+- In a managed work session, the agent runs confined in its own Session, as the pane's peer.
+- In a tmux session that is not managed, c3po first runs `tesseract manage session <name>` for it. A name tesseract refuses stops the start, and nothing is renamed.
+- Outside tmux, tesseract makes a detached managed work session named from the repository (never `root`) and the agent starts there, confined. From a terminal you become that session's tmux client; otherwise the session stays detached.
+- In the `root` session, the agent is the operator's own. It is not confined: it has your files, network, clipboard, credentials, and Wayland, and the harness guarantees nothing about what it does. c3po still records it as a Session on the pane's root peer, and `c3po harness whoami` and `inbox` work. It is not a jfdi request and waits for no release. An agent it starts in that pane is root again.
+
+Inside a confined Session, the same names open a child Session.
 
 Arguments go to the agent unchanged. `c3po grok --resume` reopens that Grok session's worktree. When the agent exits, c3po runs the configured checks, reports bypasses, and closes the Session. The agent's work stays on the branch `c3po/<session-id>` for you to merge.
 

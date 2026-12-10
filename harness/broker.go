@@ -73,6 +73,9 @@ func (b *Broker) stop(s *Session) {
 
 func (b *Broker) handler(s *Session) brokerwire.Handler {
 	return func(req brokerwire.Request, stdout, stderr io.Writer) int {
+		if s.Unconfined && !rootPeerOps[req.Op] {
+			return refuseRootOp(s, req.Op, stderr)
+		}
 		switch req.Op {
 		case "patch", "create", "append", "delete", "move", "apply":
 			if s.ReadOnly {
@@ -291,7 +294,7 @@ func (b *Broker) sessionEnv(s *Session) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.agentEnv(b.Env, b.Config.allCredentials(b.Host.Home), creds), nil
+	return s.agentEnv(withAccount(s.profile.Name, b.Env), b.Config.allCredentials(b.Host.Home), creds), nil
 }
 
 // exitCode is the exit status of a finished command.

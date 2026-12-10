@@ -107,15 +107,21 @@ func (b *Broker) spawn(parent *Session, req brokerwire.Request, stdout, stderr i
 
 // spawnRefusal names the guard that refuses the child and why, or "" when
 // the child may start. The limits are checked first, then that nothing the
-// child could write or lease is wider than its parent's.
+// parent grants, its writable paths and leases, is wider than its own. The
+// child's agent state is not a grant: it is the child's, as for any Session
+// of that agent, so the parent's set is not asked about it. A grant may not
+// reach another agent's state, which stays hidden from the child.
 func (b *Broker) spawnRefusal(parent *Session, p Profile, r spawnRequest) (string, string) {
 	if why := b.overLimit(parent); why != "" {
 		return "spawn_limit", why
 	}
-	child := &Session{profile: p, Extra: r.writable}
-	for _, path := range append(append([]string{}, child.profile.State...), child.Extra...) {
+	others := b.Config.othersState(p.Name, b.Host.Home)
+	for _, path := range r.writable {
 		if !insideAny(parent.writable(), path) {
 			return "spawn_scope", fmt.Sprintf("%s is not writable by the parent session %s", path, parent.ID)
+		}
+		if overlaps(others, path) {
+			return "spawn_scope", fmt.Sprintf("%s is another agent's state, hidden from a %s child", path, p.Name)
 		}
 	}
 	for _, l := range r.leases {

@@ -20,6 +20,10 @@ const (
 	SocketEnv = "C3PO_BROKER"
 	// SessionEnv names the Session inside a sandbox.
 	SessionEnv = "C3PO_SESSION"
+	// RootSocketEnv names the broker of an unconfined root-session agent.
+	// It answers that agent's peer commands, whoami among them; c3po ast
+	// never sends a write there, since a root agent writes for itself.
+	RootSocketEnv = "C3PO_ROOT_BROKER"
 )
 
 // Request is one thing a sandboxed process asks its broker to do.
@@ -47,6 +51,15 @@ type Handler func(req Request, stdout, stderr io.Writer) int
 // sandbox.
 func Socket() string {
 	return os.Getenv(SocketEnv)
+}
+
+// PeerSocket is the broker that answers this process's peer commands: the
+// sandbox's broker, or a root-session agent's, or "".
+func PeerSocket() string {
+	if sock := Socket(); sock != "" {
+		return sock
+	}
+	return os.Getenv(RootSocketEnv)
 }
 
 // Call sends req to the broker at socket and copies the broker's output to

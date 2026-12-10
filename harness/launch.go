@@ -24,6 +24,9 @@ type Launcher struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
+	// Attach is true when the operator typed the command at a terminal:
+	// outside tmux, this process becomes the new session's tmux client.
+	Attach bool
 }
 
 // allowKernelGaps is the operator's flag to start agents on a kernel whose
@@ -171,6 +174,13 @@ func (b *Broker) runAgent(s *Session, dir string, args []string, stdin io.Reader
 		return 1
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
+	return runForeground(cmd, stderr)
+}
+
+// runForeground runs cmd and returns its exit status. An interrupt goes to
+// cmd through the terminal, and the caller outlives it so it can close the
+// Session; a terminate or hangup is passed on.
+func runForeground(cmd *exec.Cmd, stderr io.Writer) int {
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(signals)
@@ -197,7 +207,8 @@ func (b *Broker) runAgent(s *Session, dir string, args []string, stdin io.Reader
 const shimMarker = "# c3po shim"
 
 // agentBinary is the agent's program: an absolute path as given, or the
-// first match on path that is not a c3po shim.
+// first match on path that is not a c3po shim, an account wrapper, or in
+// Omarchy's account dispatcher directory.
 func agentBinary(name, path string) (string, error) {
 	if filepath.IsAbs(name) {
 		return name, nil
@@ -205,7 +216,7 @@ func agentBinary(name, path string) (string, error) {
 	for _, dir := range filepath.SplitList(path) {
 		candidate := filepath.Join(dir, name)
 		info, err := os.Stat(candidate)
-		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 || isShim(candidate) || isAccountWrapper(candidate) {
+		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 || isDispatcher(candidate) || isShim(candidate) || isAccountWrapper(candidate) {
 			continue
 		}
 		return candidate, nil
@@ -269,7 +280,26 @@ func (l Launcher) execAgent(agent string, args []string) int {
 const LauncherHelp = `c3po claude|codex|grok [args...]
 start an agent inside the harness
 
-  The arguments go to the agent unchanged. Each launch opens a Session with
+  This is what the bare names claude, codex, and grok run: the account
+  dispatchers c3po harness dispatchers writes select the Omarchy account
+  and run it, and it selects the account itself (omarchy-agent-account-home)
+  when CLAUDE_CONFIG_DIR, CODEX_HOME, or GROK_HOME is unset, before it looks
+  for the agent's program. It asks tesseract, which reads tmux, which
+  session this pane is in. In the root session the agent is the
+  operator's own: c3po stamps the pane's root peer when it has none, opens
+  a Session for it (a child of the root Session already running in that
+  pane, if one is), keeps its broker listening for whoami, inbox, read,
+  watch, links, tasks, send, and reply, and runs the agent unconfined, in
+  this directory, with the operator's environment, and the harness
+  guarantees nothing about what it does. It files no jfdi and waits for no
+  release. Anywhere else the agent is confined: in a tmux session that is
+  not managed, tesseract manage session makes it managed first, and a name
+  it refuses stops the launch; outside tmux, tesseract start session makes
+  a detached managed work session named from the repository (never root)
+  and runs the agent there, and when stdout is a terminal this process
+  becomes its tmux client.
+
+  The arguments go to the agent unchanged. Each confined launch opens a Session with
   its own git worktree, scratch directory, and build directory, and starts
   the broker, the only writer of that worktree. The agent runs under
   Landlock: the worktree is read-only, secrets and escape sockets are
