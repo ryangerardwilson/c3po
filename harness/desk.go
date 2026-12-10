@@ -27,6 +27,10 @@ type Desk interface {
 	// Notice shows line on the peer's pane once its agent is idle. It
 	// never types into the pane.
 	Notice(peer, line string) error
+	// Ask puts line into the peer's own conversation, typed into its pane
+	// as the agent's next prompt once the agent is idle. Only an ask uses
+	// it, and line never holds a message body.
+	Ask(peer, line string) error
 	// MarkRequest marks the peer's pane with a pending root request; an
 	// empty line clears the mark.
 	MarkRequest(peer, line string) error
@@ -98,6 +102,11 @@ func (d tesseractDesk) Panes(session string) (int, error) {
 
 func (d tesseractDesk) Notice(peer, line string) error {
 	_, err := d.run("notice", "peer", peer, line)
+	return err
+}
+
+func (d tesseractDesk) Ask(peer, line string) error {
+	_, err := d.run("ask", "peer", peer, line)
 	return err
 }
 

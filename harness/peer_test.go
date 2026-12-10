@@ -25,6 +25,32 @@ type fakeDesk struct {
 	rootPeer string
 	started  [][]string
 	ended    []string
+	// asks are the lines typed into a peer's conversation, kept like
+	// notices; askErr makes Ask fail.
+	asks   []string
+	askErr error
+}
+
+func (d *fakeDesk) Ask(peer, line string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.askErr != nil {
+		return d.askErr
+	}
+	d.asks = append(d.asks, peer+": "+line)
+	return nil
+}
+
+func (d *fakeDesk) asksFor(peer string) []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var out []string
+	for _, n := range d.asks {
+		if line, ok := strings.CutPrefix(n, peer+": "); ok {
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 func (d *fakeDesk) MarkRequest(peer, line string) error {

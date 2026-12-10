@@ -92,8 +92,9 @@ func openPeer(kind string) (string, error) {
 // launchPeer is the peer of the tmux pane a top-level Session launches in,
 // as tesseract names it, or "" and why it has none. A peer has at most one
 // open Session: an earlier one whose broker no longer answers is closed as
-// abandoned, and one whose broker answers refuses the launch.
-func (b *Broker) launchPeer(pane string, stderr io.Writer) (string, string, error) {
+// abandoned, and one whose broker answers refuses the launch. self is the
+// Session asking, when it already exists; it is never another Session.
+func (b *Broker) launchPeer(pane, self string, stderr io.Writer) (string, string, error) {
 	if pane == "" {
 		return "", "it started outside tmux, so it has no pane; the operator starts the agent again in a pane of a managed session", nil
 	}
@@ -110,7 +111,7 @@ func (b *Broker) launchPeer(pane string, stderr io.Writer) (string, string, erro
 		ID     string `json:"id"`
 		TaskID string `json:"task_id"`
 	}
-	if err := sqlxdb.Query("SELECT id, task_id FROM harness_session WHERE peer_id = "+q(peer)+" AND ended_at IS NULL", &rows); err != nil {
+	if err := sqlxdb.Query("SELECT id, task_id FROM harness_session WHERE peer_id = "+q(peer)+" AND ended_at IS NULL AND id <> "+q(self), &rows); err != nil {
 		return "", "", err
 	}
 	for _, r := range rows {
@@ -138,18 +139,24 @@ func (e busyPeer) Error() string {
 
 // bind gives a peerless top-level Session the peer tesseract names for its
 // pane now, so a session the operator made managed after the agent started
-// sends and reads its inbox without a restart. It returns why the Session
-// still has no peer, naming who fixes it, or "".
+// sends and reads its inbox without a restart. A Session the store already
+// names a peer for adopts it without asking again. It returns why the
+// Session still has no peer, naming who fixes it, or "".
 func (b *Broker) bind(s *Session, stderr io.Writer) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if s.PeerID != "" {
+	stored, err := ownPeer(s.ID)
+	if err != nil {
+		return err.Error()
+	}
+	if stored != "" {
+		s.PeerID = stored
 		return ""
 	}
 	if s.ParentID != "" || s.RequestedBy != "" {
 		return "it is a child or task Session and acts for the peer of the Session that opened it, which has none either; c3po harness whoami there says why"
 	}
-	peer, why, err := b.launchPeer(s.Pane, stderr)
+	peer, why, err := b.launchPeer(s.Pane, s.ID, stderr)
 	var busy busyPeer
 	switch {
 	case errors.As(err, &busy):
@@ -167,10 +174,26 @@ func (b *Broker) bind(s *Session, stderr io.Writer) string {
 	return ""
 }
 
+// ownPeer is the peer the store records for the Session itself, or "". The
+// store is the one source of a Session's peer; the broker's copy follows it.
+func ownPeer(id string) (string, error) {
+	var rows []struct {
+		Peer string `json:"peer_id"`
+	}
+	if err := sqlxdb.Query("SELECT COALESCE(peer_id, '') AS peer_id FROM harness_session WHERE id = "+q(id), &rows); err != nil || len(rows) == 0 {
+		return "", err
+	}
+	return rows[0].Peer, nil
+}
+
 // identity is the one line that says who a Session is: its id, the peer it
 // acts for and that peer's live address, or why it has no peer.
 func (b *Broker) identity(s *Session, why string) string {
 	peer, err := sessionPeer(s.ID)
+	own, oerr := ownPeer(s.ID)
+	if err == nil {
+		err = oerr
+	}
 	if err != nil {
 		return fmt.Sprintf("session %s, peer unknown: %s", s.ID, err)
 	}
@@ -181,7 +204,7 @@ func (b *Broker) identity(s *Session, why string) string {
 	if err != nil || where == "" {
 		where = "no live address"
 	}
-	if peer != s.PeerID {
+	if peer != own {
 		return fmt.Sprintf("session %s, acting for peer %s at %s", s.ID, peer, where)
 	}
 	return fmt.Sprintf("session %s, peer %s at %s", s.ID, peer, where)

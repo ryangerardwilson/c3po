@@ -173,27 +173,38 @@ the launcher's broker, from inside a Session, and its setup outside
     or tesseract runs these outside every Session. c3po claude, codex, and
     grok ask tesseract resolve pane $TMUX_PANE which peer they run as and
     record it on the Session, and a Session with none asks again on send,
-    inbox, read, whoami, and links; a peer has one open Session. peer status
+    inbox, read, reply, tasks, whoami, and links. A Session the store
+    already names a peer for keeps it, and a Session never counts as the
+    other open Session of its own peer; a peer has one open Session. The
+    broker reads a Session's peer from the store every time. peer status
     prints each open peer's Session, unread messages, and running task
     children, for tesseract's peer view
   c3po harness stale [--json]
     list the open Sessions that started with another harness than this
     c3po, with their peers; each Session records the version that opened
     it and keeps that harness until the operator restarts it
-  c3po harness link grant <from-peer> <to-peer> report|task | link revoke <id> | link list
+  c3po harness link grant <from-peer> <to-peer> report|task|ask | link revoke <id> | link list
     the operator, outside every Session, lets one peer message another; a
-    link stands until revoked and never has a root peer on either end
-  c3po harness send <session> <position> report|task [--reply-to <id>] [--body <text>]
+    link allows one kind, stands until revoked, and never has a root peer
+    on either end
+  c3po harness send <session> <position> report|task|ask [--reply-to <id>] [--body <text>]
     ask the broker to message the peer at that address, along a link the
-    operator granted; the body is stdin without --body, at most 32768
-    bytes. A report waits in the recipient's inbox and its pane gets one
-    line. A task opens a child Session under the recipient's open Session
+    operator granted for that kind; the body is stdin without --body, at
+    most 32768 bytes. A report waits in the recipient's inbox and its pane
+    gets one line; nothing comes back. A task is not answered by the pane
+    it names: it opens a child Session under the recipient's open Session
     that runs the recipient's agent headless on the task (task_args under
     [agents.<name>]); the recipient's conversation is untouched, and when
     the child closes the sender gets a reply report with the checks and a
     summary while the recipient merges the child with c3po harness merge.
-    A task's child sends no task. With no link, a recipient with no open
-    Session, or a root recipient the send is refused, and the refusal
+    A child that did no work, or never started, sends a report that says
+    the task failed. An ask is how an agent gets that pane's own answer:
+    it waits in the recipient's inbox and one line naming it and c3po
+    harness reply goes into the recipient's own conversation once its
+    agent is idle, never the body; that agent's answer comes back as a
+    report. A task's child sends no task and no ask. With no link, a
+    recipient with no open Session, or a root recipient the send is
+    refused; root takes no ask and stays behind jfdi, and the refusal
     names what is missing and who fixes it: "session r2d2 is not managed;
     the operator runs tesseract manage session r2d2". A Session with no
     peer asks tesseract which peer owns its pane again before it sends or
@@ -202,23 +213,32 @@ the launcher's broker, from inside a Session, and its setup outside
   c3po harness inbox | read <message-id>
     list the messages to this Session's peer, or print one and mark it
     read (inside the peer's own Session)
+  c3po harness reply <ask-id> [--body <text>]
+    answer an ask to this peer once; the body is stdin without --body, and
+    the answer goes to the asking peer as a report in reply to the ask. It
+    needs no link back (inside the asked peer's own Session)
+  c3po harness tasks [<task-id>]
+    list each task this peer sent with where it is now: waiting for its
+    runner, running, finished with its exit status, or failed and why. With
+    an id, print that task's child, its report, and the runner's output so
+    far (inside a Session)
   c3po harness whoami
     print who this agent is: the Session id, its peer id and live address
     ("session <id>, peer <peer> at r2d2 1"), or why it has no peer and who
     fixes that. The launcher prints the same line when the Session starts
     (inside a Session)
   c3po harness links
-    list each address this peer holds a link to and whether it allows
-    report, task, or both, one per line ("r2d2 1<TAB>report, task"). Only
-    what a send from here would get through now: no ids, no recipient
-    without an open Session, and no task link in a task's Session (inside a
-    Session)
+    list each address this peer holds a link to and what the links there
+    allow, report, task, ask, or several, one per line ("r2d2 1<TAB>report,
+    task, ask"). Only what a send from here would get through now: no ids,
+    no recipient without an open Session, and no task or ask link in a
+    task's Session (inside a Session)
   c3po harness jfdi <what needs doing> [--context <text>]
     file a jfdi request with the broker when the operator says jfdi; the
     pane shows it pending and nothing runs until the operator releases it
-    (inside a Session). Root cannot be messaged and takes no question:
-    when the operator wants root to do something, they say jfdi and the
-    agent files it here
+    (inside a Session). Root cannot be messaged and takes no question or
+    ask: when the operator wants root to do something, they say jfdi and
+    the agent files it here
   c3po harness intervene [--step <id>] <what the harness should allow> [--context <text>]
     file an intervention request when the harness blocks the work; the
     broker attaches this Session's latest refused Step, or the one named,
@@ -281,10 +301,10 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, gap)
 		}
 		return 0
-	case "spawn", "task", "merge", "lease", "release", "inbox", "read", "whoami", "links":
+	case "spawn", "task", "merge", "lease", "release", "inbox", "read", "whoami", "links", "tasks":
 		return toBroker(args[0], args[1:], stdout, stderr)
-	case "send":
-		return sendCommand(args[1:], stdout, stderr)
+	case "send", "reply":
+		return bodyCommand(args[0], args[1:], stdout, stderr)
 	case "link":
 		return linkCommand(args[1:], stdout, stderr)
 	case "__assignment":

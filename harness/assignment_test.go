@@ -134,6 +134,10 @@ func TestATaskRunsInAChildAndReplies(t *testing.T) {
 	if _, _, code := w.ask(c, "", "send", "abc", "3", "task", "--body", "more"); code != 1 || !refusedWith(t, c, "task_child") {
 		t.Fatal("a task child sent a task")
 	}
+	harness(t, "link", "grant", x, a, "ask")
+	if _, _, code := w.ask(c, "", "send", "abc", "3", "ask", "--body", "why?"); code != 1 || !refusedWith(t, c, "task_child") {
+		t.Fatal("a task child sent an ask")
+	}
 	if _, errs, code := w.ask(c, "", "send", "abc", "3", "report", "--body", "note"); code != 0 {
 		t.Fatalf("a task child could not report: %s", errs)
 	}

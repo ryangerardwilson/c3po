@@ -245,8 +245,72 @@ func migrations() []migration {
 		// their guard through the deferred foreign key check. Rollback: the
 		// previous binary ignores the column.
 		{21, "harness-guard-request", harnessGuardRequest},
+		// An ask is a third kind of link and message: a question for the
+		// agent in the named pane, answered by a report. The check
+		// constraints cannot be altered, so harness_link and
+		// harness_message are rebuilt as version 21 rebuilds harness_guard:
+		// every row is copied with its id, receipts, assignments, and
+		// replies keep pointing at their message through the deferred
+		// foreign key check, and the index and triggers the drops took are
+		// made again after the copy. Rollback: the previous binary never
+		// writes an ask.
+		{22, "harness-ask", harnessAsk},
 	}
 }
+
+const harnessAsk = "" +
+	"CREATE TEMP TABLE harness_link_keep AS SELECT id, from_peer_id, to_peer_id, allows, granted_at, revoked_at FROM harness_link;\n" +
+	"CREATE TEMP TABLE harness_message_keep AS SELECT id, from_session_id, to_peer_id, kind, body, body_sha256, reply_to_id, " +
+	"address_as_typed, step_id, sent_at FROM harness_message;\n" +
+	"PRAGMA defer_foreign_keys = ON;\n" +
+	"DROP TABLE harness_link;\n" +
+	"DROP TABLE harness_message;\n" +
+	"CREATE TABLE harness_link (\n" +
+	"  id INTEGER PRIMARY KEY,\n" +
+	"  from_peer_id TEXT NOT NULL REFERENCES harness_peer(id),\n" +
+	"  to_peer_id TEXT NOT NULL REFERENCES harness_peer(id),\n" +
+	"  allows TEXT NOT NULL CHECK (allows IN ('report', 'task', 'ask')),\n" +
+	"  granted_at INTEGER NOT NULL,\n" +
+	"  revoked_at INTEGER,\n" +
+	"  CHECK (from_peer_id <> to_peer_id)\n" +
+	") STRICT;\n" +
+	"CREATE TABLE harness_message (\n" +
+	"  id INTEGER PRIMARY KEY,\n" +
+	"  from_session_id TEXT NOT NULL REFERENCES harness_session(id),\n" +
+	"  to_peer_id TEXT NOT NULL REFERENCES harness_peer(id),\n" +
+	"  kind TEXT NOT NULL CHECK (kind IN ('report', 'task', 'ask')),\n" +
+	"  body TEXT NOT NULL CHECK (length(CAST(body AS BLOB)) BETWEEN 1 AND 32768),\n" +
+	"  body_sha256 TEXT NOT NULL CHECK (length(body_sha256) = 64),\n" +
+	"  reply_to_id INTEGER REFERENCES harness_message(id),\n" +
+	"  address_as_typed TEXT NOT NULL,\n" +
+	"  step_id INTEGER NOT NULL UNIQUE REFERENCES harness_step(id),\n" +
+	"  sent_at INTEGER NOT NULL\n" +
+	") STRICT;\n" +
+	"INSERT INTO harness_link(id, from_peer_id, to_peer_id, allows, granted_at, revoked_at) " +
+	"SELECT id, from_peer_id, to_peer_id, allows, granted_at, revoked_at FROM temp.harness_link_keep;\n" +
+	"INSERT INTO harness_message(id, from_session_id, to_peer_id, kind, body, body_sha256, reply_to_id, address_as_typed, step_id, sent_at) " +
+	"SELECT id, from_session_id, to_peer_id, kind, body, body_sha256, reply_to_id, address_as_typed, step_id, sent_at FROM temp.harness_message_keep;\n" +
+	"DROP TABLE temp.harness_link_keep;\n" +
+	"DROP TABLE temp.harness_message_keep;\n" +
+	"CREATE UNIQUE INDEX IF NOT EXISTS harness_link_standing ON harness_link(from_peer_id, to_peer_id, allows) WHERE revoked_at IS NULL;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_link_root BEFORE INSERT ON harness_link " +
+	"WHEN (SELECT kind FROM harness_peer WHERE id = NEW.from_peer_id) IS NOT 'harnessed' " +
+	"OR (SELECT kind FROM harness_peer WHERE id = NEW.to_peer_id) IS NOT 'harnessed' " +
+	"BEGIN SELECT RAISE(ABORT, 'a link joins two harnessed peers, never a root peer'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_link_kept BEFORE UPDATE ON harness_link " +
+	"WHEN NEW.from_peer_id IS NOT OLD.from_peer_id OR NEW.to_peer_id IS NOT OLD.to_peer_id OR NEW.allows IS NOT OLD.allows " +
+	"OR NEW.granted_at IS NOT OLD.granted_at OR OLD.revoked_at IS NOT NULL " +
+	"BEGIN SELECT RAISE(ABORT, 'a link is only ever revoked, once'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_message_step BEFORE INSERT ON harness_message " +
+	"WHEN NOT EXISTS (SELECT 1 FROM harness_step WHERE id = NEW.step_id AND action = 'message' AND outcome = 'executed') " +
+	"BEGIN SELECT RAISE(ABORT, 'a message is an executed message step'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_message_root BEFORE INSERT ON harness_message " +
+	"WHEN (SELECT kind FROM harness_peer WHERE id = NEW.to_peer_id) IS NOT 'harnessed' " +
+	"BEGIN SELECT RAISE(ABORT, 'a message goes to a harnessed peer'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_message_kept BEFORE UPDATE ON harness_message " +
+	"BEGIN SELECT RAISE(ABORT, 'a message does not change'); END;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_message_stays BEFORE DELETE ON harness_message " +
+	"BEGIN SELECT RAISE(ABORT, 'a message is kept'); END"
 
 const harnessGuardRequest = "" +
 	"CREATE TEMP TABLE harness_guard_keep AS SELECT id, name, kind, failure_class, evidence, removal_condition, request_id " +

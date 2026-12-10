@@ -17,10 +17,12 @@ import (
 
 // A peer talks to another only by asking the broker, along a link the
 // operator granted. A report waits in the recipient's inbox; the
-// recipient's pane gets one line, never the body.
+// recipient's pane gets one line, never the body. An ask waits there too,
+// and one line naming it goes into the recipient's own conversation, so
+// that agent answers it with c3po harness reply.
 
 const (
-	sendUsage = "usage: c3po harness send <session> <position> report|task [--reply-to <id>] [--body <text>]"
+	sendUsage = "usage: c3po harness send <session> <position> report|task|ask [--reply-to <id>] [--body <text>]"
 	// maxBody is the longest message body, in bytes.
 	maxBody = 32768
 )
@@ -56,7 +58,7 @@ func parseSend(args []string) (sendRequest, error) {
 			rest = append(rest, a)
 		}
 	}
-	if len(rest) != 3 || (rest[2] != "report" && rest[2] != "task") {
+	if len(rest) != 3 || (rest[2] != "report" && rest[2] != "task" && rest[2] != "ask") {
 		return r, fmt.Errorf("%s", sendUsage)
 	}
 	n, err := strconv.Atoi(rest[1])
@@ -67,14 +69,27 @@ func parseSend(args []string) (sendRequest, error) {
 	return r, nil
 }
 
-// sendCommand is c3po harness send inside a Session. Without --body the
-// body is stdin, read here, inside the sandbox, and sent to the broker.
-func sendCommand(args []string, stdout, stderr io.Writer) int {
+// bodyCommand is c3po harness send or reply inside a Session. Without
+// --body the body is stdin, read here, inside the sandbox, and sent to the
+// broker.
+func bodyCommand(op string, args []string, stdout, stderr io.Writer) int {
 	var stdin []byte
 	if !hasArg(args, "--body") {
 		stdin, _ = io.ReadAll(io.LimitReader(os.Stdin, maxBody+1))
 	}
-	return toBrokerWith("send", args, stdin, stdout, stderr)
+	return toBrokerWith(op, args, stdin, stdout, stderr)
+}
+
+// refuser records a refused message Step for detail on the Session and
+// prints the reason, naming what is missing and who fixes it.
+func refuser(s *Session, detail string, stderr io.Writer) func(guard, why string) int {
+	return func(guard, why string) int {
+		if err := refuseStep(s.ID, "message", detail, guard, why); err != nil {
+			fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
+		}
+		fmt.Fprintf(stderr, "c3po: send refused: %s\n", why)
+		return 1
+	}
 }
 
 // send delivers one message from the Session's peer, or records why not as
@@ -94,13 +109,7 @@ func (b *Broker) send(s *Session, req brokerwire.Request, stdout, stderr io.Writ
 	}
 	address := fmt.Sprintf("%s %d", r.session, r.position)
 	detail := r.kind + " to " + address
-	refuse := func(guard, why string) int {
-		if err := refuseStep(s.ID, "message", detail, guard, why); err != nil {
-			fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
-		}
-		fmt.Fprintf(stderr, "c3po: send refused: %s\n", why)
-		return 1
-	}
+	refuse := refuser(s, detail, stderr)
 	from, err := sessionPeer(s.ID)
 	if err != nil {
 		return refuse("sender", err.Error())
@@ -115,7 +124,7 @@ func (b *Broker) send(s *Session, req brokerwire.Request, stdout, stderr io.Writ
 	if err != nil {
 		return refuse("address", b.addressRefusal(r.session, r.position, err))
 	}
-	if why := recipientRefusal(to, address); why != "" {
+	if why := recipientRefusal(to, address, r.kind); why != "" {
 		return refuse("recipient", why)
 	}
 	if _, ok, err := standingLink(from, to, r.kind); err != nil || !ok {
@@ -126,8 +135,11 @@ func (b *Broker) send(s *Session, req brokerwire.Request, stdout, stderr io.Writ
 	}
 	checks := []Check{{Name: "link", Result: "allowed"}, {Name: "recipient", Result: "allowed", Detail: to},
 		{Name: "body", Result: "passed", Detail: strconv.Itoa(len(body)) + " bytes"}}
-	if r.kind == "task" {
+	switch r.kind {
+	case "task":
 		return b.sendTask(s, r, body, from, to, address, detail, checks, refuse, stdout, stderr)
+	case "ask":
+		return b.sendAsk(s, r, body, from, to, address, detail, checks, refuse, stdout, stderr)
 	}
 	id, err := deliver(s.ID, to, r.kind, body, r.replyTo, address, detail, append(checks, lever(leverVerified)), "")
 	if err != nil {
@@ -177,10 +189,11 @@ func (b *Broker) linkRefusal(from, to, address, kind string) string {
 	return fmt.Sprintf("no link lets %s send %s a %s; the operator runs %s", sender, address, kind, grant)
 }
 
-// recipientRefusal says why peer, at address, cannot receive a message,
-// and who fixes it, or "": it must be an open harnessed peer with an open
-// harness Session. A pane running only a shell is refused, not queued.
-func recipientRefusal(peer, address string) string {
+// recipientRefusal says why peer, at address, cannot receive a message of
+// kind, and who fixes it, or "": it must be an open harnessed peer with an
+// open harness Session. A pane running only a shell is refused, not queued.
+// Root takes no message and no question.
+func recipientRefusal(peer, address, kind string) string {
 	var rows []struct {
 		Kind   string `json:"kind"`
 		Closed int64  `json:"closed_at"`
@@ -193,6 +206,8 @@ func recipientRefusal(peer, address string) string {
 		return err.Error()
 	case len(rows) == 0:
 		return fmt.Sprintf("%s is peer %s, which c3po has no record of; the operator checks c3po harness peer list", address, peer)
+	case rows[0].Kind != "harnessed" && kind == "ask":
+		return fmt.Sprintf("%s is a root peer, and no ask goes to root: root takes no question; when the operator wants root to act, they say jfdi and the agent files c3po harness jfdi", address)
 	case rows[0].Kind != "harnessed":
 		return fmt.Sprintf("%s is a root peer, and no message goes to root; when the operator wants root to act, they say jfdi and the agent files c3po harness jfdi", address)
 	case rows[0].Closed != 0:
@@ -302,24 +317,30 @@ func inboxRows(peer, where string) ([]inboxRow, error) {
 	return rows, err
 }
 
-// inboxOwner reports whether s is a peer's own Session, binding a peerless
-// one first, and otherwise says why not.
-func (b *Broker) inboxOwner(s *Session, stderr io.Writer) bool {
+// inboxOwner is the peer s is the own Session of, as the store records it,
+// binding a peerless Session first; otherwise it says why not and returns
+// "".
+func (b *Broker) inboxOwner(s *Session, stderr io.Writer) string {
 	why := b.bind(s, stderr)
-	if s.PeerID == "" {
-		fmt.Fprintf(stderr, "c3po: session %s has no peer, and only a peer's own Session reads the inbox: %s\n", s.ID, why)
-		return false
+	peer, err := ownPeer(s.ID)
+	if err != nil {
+		fmt.Fprintln(stderr, "c3po:", err)
+		return ""
 	}
-	return true
+	if peer == "" {
+		fmt.Fprintf(stderr, "c3po: session %s has no peer, and only a peer's own Session reads the inbox: %s\n", s.ID, why)
+	}
+	return peer
 }
 
 // inbox lists the messages to the Session's peer. Only the peer's own
 // top-level Session reads its inbox.
 func (b *Broker) inbox(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
-	if !b.inboxOwner(s, stderr) {
+	peer := b.inboxOwner(s, stderr)
+	if peer == "" {
 		return 1
 	}
-	rows, err := inboxRows(s.PeerID, "")
+	rows, err := inboxRows(peer, "")
 	if err != nil {
 		fmt.Fprintln(stderr, "c3po:", err)
 		return 1
@@ -340,7 +361,8 @@ func (b *Broker) inbox(s *Session, req brokerwire.Request, stdout, stderr io.Wri
 
 // read prints one message to the Session's peer and marks it read.
 func (b *Broker) read(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
-	if !b.inboxOwner(s, stderr) {
+	peer := b.inboxOwner(s, stderr)
+	if peer == "" {
 		return 1
 	}
 	id := 0
@@ -351,7 +373,7 @@ func (b *Broker) read(s *Session, req brokerwire.Request, stdout, stderr io.Writ
 		fmt.Fprintln(stderr, "usage: c3po harness read <message-id>")
 		return 2
 	}
-	rows, err := inboxRows(s.PeerID, " AND m.id = "+itoa(id))
+	rows, err := inboxRows(peer, " AND m.id = "+itoa(id))
 	if err == nil && len(rows) == 0 {
 		err = fmt.Errorf("message %d was not sent to this peer", id)
 	}
@@ -365,11 +387,14 @@ func (b *Broker) read(s *Session, req brokerwire.Request, stdout, stderr io.Writ
 		fmt.Fprintf(stdout, "in reply to %d\n", r.ReplyTo)
 	}
 	fmt.Fprintf(stdout, "\n%s\n", strings.TrimRight(r.Body, "\n"))
+	if r.Kind == "ask" {
+		fmt.Fprintf(stdout, "\nanswer with c3po harness reply %d --body <answer>\n", r.ID)
+	}
 	if err := sqlxdb.Exec(fmt.Sprintf("UPDATE harness_receipt SET read_at = %d WHERE message_id = %d AND read_at IS NULL", now(), id)); err != nil {
 		fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
 	}
-	if unread, err := inboxRows(s.PeerID, " AND r.read_at IS NULL"); err == nil && len(unread) == 0 {
-		_ = b.desk().Notice(s.PeerID, "")
+	if unread, err := inboxRows(peer, " AND r.read_at IS NULL"); err == nil && len(unread) == 0 {
+		_ = b.desk().Notice(peer, "")
 	}
 	return 0
 }

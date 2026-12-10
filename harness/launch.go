@@ -106,7 +106,7 @@ func (l Launcher) Launch(agent string, args []string) int {
 			adopt = dir
 		}
 	}
-	peer, why, err := b.launchPeer(os.Getenv("TMUX_PANE"), l.Stderr)
+	peer, why, err := b.launchPeer(os.Getenv("TMUX_PANE"), "", l.Stderr)
 	if err != nil {
 		fmt.Fprintln(l.Stderr, "c3po: peer:", err)
 		return 1

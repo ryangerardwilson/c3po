@@ -11,7 +11,7 @@ import (
 	"github.com/ryangerardwilson/c3po/internal/sqlxdb"
 )
 
-const linkUsage = "usage: c3po harness link grant <from-peer> <to-peer> report|task | link revoke <id> | link list"
+const linkUsage = "usage: c3po harness link grant <from-peer> <to-peer> report|task|ask | link revoke <id> | link list"
 
 // linkCommand is c3po harness link: the operator's grants. Only the
 // operator, outside every Session, writes a link.
@@ -20,7 +20,7 @@ func linkCommand(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	switch {
-	case len(args) == 4 && args[0] == "grant" && (args[3] == "report" || args[3] == "task"):
+	case len(args) == 4 && args[0] == "grant" && (args[3] == "report" || args[3] == "task" || args[3] == "ask"):
 		id, err := grantLink(args[1], args[2], args[3])
 		if err != nil {
 			fmt.Fprintln(stderr, "c3po: link grant:", err)
@@ -106,10 +106,10 @@ func standingLink(from, to, allows string) (int, bool, error) {
 
 // links is c3po harness links inside a Session: each live address this
 // Session's peer holds a standing link to, and whether it allows reports,
-// tasks, or both. It lists only what a send from here would get through
-// now, so it shows nothing sending could not: no peer or link id, no link
-// to this peer, no recipient without an open Session, and no task link in
-// a task's Session.
+// tasks, asks, or several. It lists only what a send from here would get
+// through now, so it shows nothing sending could not: no peer or link id,
+// no link to this peer, no recipient without an open Session, and no task
+// or ask link in a task's Session.
 func (b *Broker) links(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
 	if len(req.Args) != 0 {
 		fmt.Fprintln(stderr, "usage: c3po harness links")
@@ -125,7 +125,8 @@ func (b *Broker) links(s *Session, req brokerwire.Request, stdout, stderr io.Wri
 		Allows string `json:"allows"`
 	}
 	if err == nil {
-		err = sqlxdb.Query("SELECT to_peer_id, allows FROM harness_link WHERE revoked_at IS NULL AND from_peer_id = "+q(from)+" ORDER BY allows", &rows)
+		err = sqlxdb.Query("SELECT to_peer_id, allows FROM harness_link WHERE revoked_at IS NULL AND from_peer_id = "+q(from)+
+			" ORDER BY CASE allows WHEN 'report' THEN 1 WHEN 'task' THEN 2 ELSE 3 END", &rows)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "c3po:", err)
@@ -136,7 +137,7 @@ func (b *Broker) links(s *Session, req brokerwire.Request, stdout, stderr io.Wri
 	var order []linkAddress
 	for _, r := range rows {
 		addr, err := b.desk().Locate(r.To)
-		if err != nil || addr == "" || child && r.Allows == "task" || recipientRefusal(r.To, addr) != "" {
+		if err != nil || addr == "" || child && r.Allows != "report" || recipientRefusal(r.To, addr, r.Allows) != "" {
 			continue
 		}
 		if allows[addr] == nil {
