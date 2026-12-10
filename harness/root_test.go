@@ -82,10 +82,7 @@ func TestWatchJFDIReportsTheOutcome(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "watch jfdi 1") {
 		t.Fatalf("jfdi: %d %s", code, out)
 	}
-	prevEvery, prevLimit := watchEvery, watchLimit
-	watchEvery = 15 * time.Millisecond
-	watchLimit = 2 * time.Second
-	t.Cleanup(func() { watchEvery, watchLimit = prevEvery, prevLimit })
+	fastWatch(t, 2*time.Second)
 	type result struct {
 		out, errs string
 		code      int
@@ -102,6 +99,61 @@ func TestWatchJFDIReportsTheOutcome(t *testing.T) {
 	got := <-ch
 	if got.code != 0 || !strings.Contains(got.out, "jfdi 1 declined") {
 		t.Fatalf("watch jfdi %d %q %s", got.code, got.out, got.errs)
+	}
+}
+
+// fastWatch makes watch look often and give up after limit.
+func fastWatch(t *testing.T, limit time.Duration) {
+	t.Helper()
+	prevEvery, prevLimit := watchEvery, watchLimit
+	watchEvery = 15 * time.Millisecond
+	watchLimit = limit
+	t.Cleanup(func() { watchEvery, watchLimit = prevEvery, prevLimit })
+}
+
+// A root agent stays in its pane after it writes its summary, so the
+// watch returns on the summary and leaves the run's end to the process.
+// A released run with no summary is watched until the deadline.
+func TestWatchJFDIReturnsOnTheSummary(t *testing.T) {
+	w := newWorld(t)
+	abc, _ := w.peerSession("abc 3")
+	w.desk.rootPeer = openTestPeer(t, "--root")
+	w.desk.place("root 1", w.desk.rootPeer)
+	w.broker.Config.Agents = map[string]agentConfig{"claude": {Binary: "/bin/sh", RootArgs: []string{"-c",
+		"echo 'added them' > \"$C3PO_ROOT_SUMMARY\"", "{prompt}"}}}
+	if _, errs, code := w.ask(abc, "", "jfdi", "add", "two", "numbers"); code != 0 {
+		t.Fatal(errs)
+	}
+	if _, errs, code := w.operator("release", "1"); code != 0 {
+		t.Fatalf("release: %s", errs)
+	}
+	limit := 150 * time.Millisecond
+	fastWatch(t, limit)
+	summary := filepath.Join(w.broker.Root, "root-runs", "1", "summary")
+	for _, body := range []string{"", " \n\n"} {
+		if body != "" {
+			writeFile(t, summary, body)
+		}
+		start := time.Now()
+		out, errs, code := w.ask(abc, "", "watch", "jfdi", "1")
+		if code != 1 || time.Since(start) < limit || !strings.Contains(errs, "still released") || strings.Contains(out, "summary") {
+			t.Fatalf("watch with summary file %q: %d %q %s", body, code, out, errs)
+		}
+	}
+	writeFile(t, summary, "adding them\nsecond line\n")
+	out, errs, code := w.ask(abc, "", "watch", "jfdi", "1")
+	if code != 0 || out != "jfdi 1 released, root run 1\nsummary: adding them\n" {
+		t.Fatalf("watch with a summary: %d %q %s", code, out, errs)
+	}
+	if runs, _ := rootRuns("r.id = 1"); requestStatus(t, "1") != "released" || runs[0].EndedAt != 0 {
+		t.Fatal("the watch ended the run or resolved the request")
+	}
+	if _, errs, code := w.operator("run", "1"); code != 0 {
+		t.Fatalf("run: %s", errs)
+	}
+	out, errs, code = w.ask(abc, "", "watch", "jfdi", "1")
+	if code != 0 || !strings.HasPrefix(out, "jfdi 1 ended, root run 1\nsummary: added them\n") {
+		t.Fatalf("watch an ended run: %d %q %s", code, out, errs)
 	}
 }
 

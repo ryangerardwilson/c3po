@@ -196,8 +196,10 @@ func (b *Broker) fileRequest(s *Session, kind string, refusedStep int, want stri
 }
 
 // watchJFDI waits on a jfdi request this Session filed. It prints each
-// change, from pending through the root run, and returns when the run has
-// ended or the operator has declined it, with the root agent's summary.
+// change, from pending through the root run, and returns when the root
+// agent has written its summary, the run has ended, or the operator has
+// declined it. A root agent stays in its pane after its summary, so the
+// run's end, the request's resolution, and the repos come when it exits.
 func (b *Broker) watchJFDI(s *Session, args []string, stdout, stderr io.Writer) int {
 	id := 0
 	if len(args) == 1 {
@@ -248,14 +250,16 @@ func (b *Broker) watchJFDI(s *Session, args []string, stdout, stderr io.Writer) 
 			fmt.Fprintln(stdout, line)
 			last = line
 		}
-		if req.Status == "declined" || req.Status == "abandoned" || run.EndedAt != 0 {
-			if run.EndedAt != 0 {
-				if summary := firstLine(filepath.Join(b.Root, "root-runs", itoa(run.ID), "summary")); summary != "" {
-					fmt.Fprintf(stdout, "summary: %s\n", summary)
-				}
-				if run.Repos != "" {
-					fmt.Fprintf(stdout, "repos: %s\n", run.Repos)
-				}
+		summary := ""
+		if run.ID != 0 {
+			summary = summaryLine(filepath.Join(b.Root, "root-runs", itoa(run.ID), "summary"))
+		}
+		if req.Status == "declined" || req.Status == "abandoned" || run.EndedAt != 0 || summary != "" {
+			if run.EndedAt != 0 || summary != "" {
+				fmt.Fprintf(stdout, "summary: %s\n", or(summary, "no summary"))
+			}
+			if run.EndedAt != 0 && run.Repos != "" {
+				fmt.Fprintf(stdout, "repos: %s\n", run.Repos)
 			}
 			return 0
 		}

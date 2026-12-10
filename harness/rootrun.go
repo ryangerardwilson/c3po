@@ -179,12 +179,18 @@ func rootEnv(base []string, id int, summary string) []string {
 }
 
 func firstLine(path string) string {
+	return or(summaryLine(path), "no summary")
+}
+
+// summaryLine is the first line of a run's summary file, or "" when the
+// file is missing or that line is blank.
+func summaryLine(path string) string {
 	b, err := os.ReadFile(path)
 	if err != nil {
-		return "no summary"
+		return ""
 	}
 	line, _, _ := strings.Cut(strings.TrimSpace(string(b)), "\n")
-	return or(strings.TrimSpace(line), "no summary")
+	return strings.TrimSpace(line)
 }
 
 // watchedRepos are the harness repositories, the task repositories, and
