@@ -127,17 +127,75 @@ func TestCheckRefusesACleanCommitThatDidNotBump(t *testing.T) {
 	}
 }
 
-func TestCheckAllowsADirtyTreeThatHasNotBumped(t *testing.T) {
+// upstream gives dir a bare origin and pushes main to it as its upstream.
+func upstream(t *testing.T, dir string) {
+	t.Helper()
+	bare := t.TempDir()
+	run(t, bare, "init", "-q", "--bare", "-b", "main")
+	run(t, dir, "remote", "add", "origin", bare)
+	run(t, dir, "push", "-q", "-u", "origin", "main")
+}
+
+// bumped is a repo whose HEAD moved the version from 0.5.0 to 0.6.0.
+func bumped(t *testing.T) string {
+	t.Helper()
 	dir := repo(t, "0.5.0")
 	write(t, dir, "a.txt", "two\n")
-	commit(t, dir, "fix")
-	write(t, dir, "a.txt", "three\n")
-	if err := Check(dir, false); err != nil {
+	if _, err := Bump(dir, "minor"); err != nil {
 		t.Fatal(err)
+	}
+	commit(t, dir, "feature")
+	return dir
+}
+
+// unreleasedErr is a refusal that says to commit and push and does not
+// send the agent to c3po version bump.
+func unreleasedErr(t *testing.T, err error, want string) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "commit and push") {
+		t.Fatalf("want %q: %v", want, err)
+	}
+	if strings.Contains(err.Error(), "version bump") {
+		t.Fatalf("an unreleased tree names the bump: %v", err)
 	}
 }
 
-func TestCheckAllowsACleanCommitThatBumped(t *testing.T) {
+func TestCheckRefusesADirtyTreeOnInstall(t *testing.T) {
+	dir := bumped(t)
+	upstream(t, dir)
+	write(t, dir, "a.txt", "three\n")
+	unreleasedErr(t, Check(dir, false), "uncommitted changes")
+	write(t, dir, "a.txt", "two\n")
+	write(t, dir, "b.txt", "new\n")
+	unreleasedErr(t, Check(dir, false), "uncommitted changes")
+}
+
+func TestCheckRefusesAnUncommittedBumpOnInstall(t *testing.T) {
+	dir := repo(t, "0.5.0")
+	upstream(t, dir)
+	write(t, dir, "a.txt", "two\n")
+	if _, err := Bump(dir, "minor"); err != nil {
+		t.Fatal(err)
+	}
+	unreleasedErr(t, Check(dir, false), "uncommitted changes")
+}
+
+func TestCheckRefusesACleanCommitWithoutAnUpstream(t *testing.T) {
+	unreleasedErr(t, Check(bumped(t), false), "no upstream")
+}
+
+func TestCheckRefusesACleanCommitNotOnTheUpstream(t *testing.T) {
+	dir := repo(t, "0.5.0")
+	upstream(t, dir)
+	write(t, dir, "a.txt", "two\n")
+	if _, err := Bump(dir, "minor"); err != nil {
+		t.Fatal(err)
+	}
+	commit(t, dir, "feature")
+	unreleasedErr(t, Check(dir, false), "HEAD is not on origin/main")
+}
+
+func TestCheckAllowsAPushedCommitThatBumped(t *testing.T) {
 	dir := repo(t, "0.5.0")
 	run(t, dir, "tag", "-a", "v0.5.0", "-m", "c3po 0.5.0")
 	write(t, dir, "a.txt", "two\n")
@@ -145,6 +203,7 @@ func TestCheckAllowsACleanCommitThatBumped(t *testing.T) {
 		t.Fatal(err)
 	}
 	commit(t, dir, "feature")
+	upstream(t, dir)
 	if err := Check(dir, false); err != nil {
 		t.Fatal(err)
 	}
@@ -153,12 +212,13 @@ func TestCheckAllowsACleanCommitThatBumped(t *testing.T) {
 func TestCheckRefusesAVersionNotAboveTheHighestTag(t *testing.T) {
 	dir := repo(t, "0.5.0")
 	run(t, dir, "tag", "-a", "v0.5.0", "-m", "c3po 0.5.0")
-	write(t, dir, "a.txt", "two\n")
+	upstream(t, dir)
 	if err := Check(dir, false); err != nil {
 		t.Fatalf("the tag points at HEAD: %v", err)
 	}
+	write(t, dir, "a.txt", "two\n")
 	commit(t, dir, "fix")
-	write(t, dir, "a.txt", "three\n")
+	run(t, dir, "push", "-q")
 	if err := Check(dir, false); err == nil || !strings.Contains(err.Error(), "not greater than tag v0.5.0") {
 		t.Fatalf("%v", err)
 	}
@@ -224,11 +284,35 @@ func TestPendingCheckOnASingleVersionFile(t *testing.T) {
 	}
 }
 
-// A tagged release may install even when its version equals its parent.
+// A pushed tagged release may install even when its version equals its
+// parent.
 func TestCheckAllowsTheTaggedRelease(t *testing.T) {
 	dir := repo(t, "0.5.0")
 	run(t, dir, "tag", "-a", "v0.5.0", "-m", "c3po 0.5.0")
+	unreleasedErr(t, Check(dir, false), "no upstream")
+	upstream(t, dir)
 	if err := Check(dir, false); err != nil {
 		t.Fatalf("tagged release: %v", err)
+	}
+}
+
+// The commit gate looks only at the worktree: neither a dirty tree nor a
+// missing upstream refuses it, and a bump-only commit passes.
+func TestPendingCheckIgnoresTheUpstream(t *testing.T) {
+	dir := repo(t, "0.5.0")
+	if _, err := Bump(dir, "patch"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Check(dir, true); err != nil {
+		t.Fatalf("bump only: %v", err)
+	}
+	write(t, dir, "a.txt", "two\n")
+	if err := Check(dir, true); err != nil {
+		t.Fatalf("bumped dirty tree: %v", err)
+	}
+	commit(t, dir, "fix")
+	write(t, dir, "a.txt", "three\n")
+	if err := Check(dir, true); err == nil || !strings.Contains(err.Error(), "stays 0.5.1") {
+		t.Fatalf("no bump: %v", err)
 	}
 }

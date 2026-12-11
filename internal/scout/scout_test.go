@@ -226,6 +226,15 @@ func TestVersionBumpAndCheck(t *testing.T) {
 		t.Fatalf("bump %d\n%s", code, out)
 	}
 	gitIn("commit", "-qam", "bump")
+	if out, code := call("c3po", "version", "check"); code != 1 || !bytes.Contains(out, []byte("commit and push")) {
+		t.Fatalf("check before a push %d\n%s", code, out)
+	}
+	bare := t.TempDir()
+	if out, err := exec.Command("git", "init", "-q", "--bare", bare).CombinedOutput(); err != nil {
+		t.Fatalf("git init --bare: %v\n%s", err, out)
+	}
+	gitIn("remote", "add", "origin", bare)
+	gitIn("push", "-q", "-u", "origin", "HEAD")
 	if out, code := call("c3po", "version", "check"); code != 0 || len(out) != 0 {
 		t.Fatalf("check after a bump %d\n%s", code, out)
 	}

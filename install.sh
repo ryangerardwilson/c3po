@@ -18,7 +18,8 @@ Usage:
   install.sh help            Show this help
 
 Installs to \$C3PO_INSTALL_DIR or ~/.local/bin.
-Builds a temp binary first and installs it only when its c3po version check passes.
+Builds a temp binary first and installs it only when its c3po version check passes:
+the checkout is clean, HEAD is on its upstream, and HEAD moved the version.
 Links rgw-ast to the same binary, removes xl, cx, and complexity links that point at it, and removes a managed nlp launcher.
 Removes ~/.local/bin/notify and installs the ryan.notify omarchy-shell plugin.
 Writes the Omarchy account dispatchers for claude, codex, and grok so the bare names run c3po.
@@ -132,7 +133,7 @@ install_from_source() {
   (cd "$source_path" && GOWORK=off CGO_ENABLED=0 go build -ldflags "$ldflags" -o "$tmp" ./cmd/c3po)
   chmod 755 "$tmp"
   "$tmp" version check --root "$source_path" ||
-    die "the version did not move; run c3po version bump patch|minor|major and commit it"
+    die "c3po version check refused this install; only a clean, pushed commit that moved the version installs"
   mv -f "$tmp" "$INSTALL_DIR/$APP"
   trap - EXIT
   link_name rgw-ast

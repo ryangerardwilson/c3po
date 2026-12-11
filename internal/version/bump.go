@@ -97,13 +97,15 @@ func Bump(root, level string) (string, error) {
 }
 
 // Check refuses a version that did not move. It is c3po version check,
-// install.sh's gate, and the harness commit gate. A repo without MainFile
-// passes. When both files exist they must agree and be plain X.Y.Z.
+// install.sh's gate, and the harness commit gate. A repo without a version
+// file passes. When several exist they must agree and be plain X.Y.Z.
 //
-// With pending false (an install), MainFile must also be plain X.Y.Z and
-// greater than the highest vX.Y.Z tag unless that tag points at HEAD, which
-// is the release itself and may install. Otherwise a clean tree whose HEAD
-// constant equals HEAD^'s is refused. A dirty tree skips only that last rule.
+// With pending false (an install), the install is a release of the commit
+// that is checked out. The worktree must be clean, untracked files
+// included. The version must be greater than the highest vX.Y.Z tag unless
+// that tag points at HEAD, which is the release itself. Otherwise HEAD's
+// constant must differ from HEAD^'s. Last, HEAD must be on the branch's
+// upstream; no upstream is not pushed.
 //
 // With pending true (a commit about to be made from the worktree), the
 // worktree constant must differ from HEAD's whenever anything besides the
@@ -135,10 +137,23 @@ func Check(root string, pending bool) error {
 		}
 		return nil
 	}
-	v, ok := parse(cur)
-	if !ok {
-		return refuse("version %q is not plain X.Y.Z", cur)
+	status, err := gitOut(top, "status", "--porcelain", "--untracked-files=normal")
+	if err != nil {
+		return fmt.Errorf("git status: %w", err)
 	}
+	if status != "" {
+		return unreleased("the worktree has uncommitted changes")
+	}
+	if err := moved(top, rels[0], cur); err != nil {
+		return err
+	}
+	return pushed(top)
+}
+
+// moved refuses a clean HEAD whose version cur is not above the highest
+// tag, unless that tag is HEAD, or that keeps HEAD^'s version.
+func moved(top, rel, cur string) error {
+	v, _ := parse(cur)
 	if tag, tv, ok := highestTag(top); ok && !less(tv, v) {
 		at, _ := gitOut(top, "rev-list", "-n", "1", tag)
 		head, _ := gitOut(top, "rev-parse", "HEAD")
@@ -147,19 +162,33 @@ func Check(root string, pending bool) error {
 		}
 		return nil
 	}
-	if status, err := gitOut(top, "status", "--porcelain", "--untracked-files=normal"); err != nil || status != "" {
-		return nil
-	}
-	head, okHead := literalAt(top, "HEAD", rels[0])
-	parent, okParent := literalAt(top, "HEAD^", rels[0])
+	head, okHead := literalAt(top, "HEAD", rel)
+	parent, okParent := literalAt(top, "HEAD^", rel)
 	if okHead && okParent && head == parent {
 		return refuse("HEAD keeps version %s from HEAD^", head)
 	}
 	return nil
 }
 
+// pushed refuses HEAD unless the branch has an upstream that contains it.
+func pushed(top string) error {
+	up, err := gitOut(top, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+	if err != nil || up == "" {
+		return unreleased("the branch has no upstream")
+	}
+	if _, err := gitOut(top, "merge-base", "--is-ancestor", "HEAD", "@{u}"); err != nil {
+		return unreleased("HEAD is not on %s", up)
+	}
+	return nil
+}
+
 func refuse(format string, args ...any) error {
 	return fmt.Errorf(format+"; run c3po version bump patch|minor|major", args...)
+}
+
+// unreleased is an install refusal that a bump does not fix.
+func unreleased(format string, args ...any) error {
+	return fmt.Errorf(format+"; an install is a release of a pushed commit, so commit and push first", args...)
 }
 
 func literal(src []byte) (string, bool) {

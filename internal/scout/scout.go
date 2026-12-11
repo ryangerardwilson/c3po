@@ -155,8 +155,9 @@ const versionUsage = "usage: c3po version [bump patch|minor|major [--root <dir>]
 
 // versionCommand is c3po version bump and c3po version check. Bump rewrites
 // both version literals in the checkout that holds the working directory.
-// Check exits 1 when the version did not move; install.sh runs it before it
-// replaces the installed binary.
+// Check exits 1 when the version did not move, the tree is dirty, or HEAD
+// is not on its upstream; install.sh runs it before it replaces the
+// installed binary.
 func versionCommand(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "bump":
