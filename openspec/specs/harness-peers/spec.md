@@ -204,7 +204,7 @@ Every reason the broker gives for refusing `c3po harness send`, `inbox`, or `rea
 - **THEN** the refusal SHALL name `tesseract grant link abc 3 xyz 1 report`
 
 ### Requirement: The launcher gives every harnessed agent the harness prompt
-The launcher SHALL start every harnessed agent, top-level, child, and task, with a prompt stating that its own agent-messaging tool reaches only its own subagents; that other agents are peers reached with `c3po harness send <session> <position> report|task|ask`; that a report waits in the inbox and nothing comes back; that a task is not answered by the pane it names, because a headless child does the work and a report comes back when it exits, and `c3po harness tasks` shows how it is doing; that an ask is how an agent gets that pane's own answer, answered with `c3po harness reply <id>`; that root cannot be messaged and takes no question, so an ask to root is refused and when the operator wants root to act they say jfdi and the agent files it; and that `c3po harness jfdi` is for when the operator says jfdi and `c3po harness intervene` is for when the harness refuses the agent. The prompt SHALL be passed through the profile's prompt arguments ahead of the operator's arguments: Claude `--append-system-prompt`, Codex `-c developer_instructions=`, and Grok `--rules` by default, or `prompt_args` under `[agents.<name>]`. An agent whose configured binary is another program SHALL get the prompt only through `prompt_args`.
+The launcher SHALL start every harnessed agent, top-level, child, and task, with a prompt stating that its own agent-messaging tool reaches only its own subagents; that other agents are peers reached with `c3po harness send <session> <position> report|task|ask`; that a report waits in the inbox and nothing comes back; that a task is not answered by the pane it names, because a headless child does the work and a report comes back when it exits, and `c3po harness tasks` shows how it is doing; that an ask is how an agent gets that pane's own answer, answered with `c3po harness reply <id>`; that root cannot be messaged and takes no question, so an ask to root is refused and when the operator wants root to act they say jfdi and the agent files it; that `c3po harness jfdi` is for when the operator says jfdi and `c3po harness intervene` is for when the harness refuses the agent; and that after a task is committed, `c3po harness land --session <id>` moves the repo's checkout to that branch when the checkout is clean and can fast-forward, and that when it refuses the agent tells the operator and does not try to lock `.git` itself. The prompt SHALL be passed through the profile's prompt arguments ahead of the operator's arguments: Claude `--append-system-prompt`, Codex `-c developer_instructions=`, and Grok `--rules` by default, or `prompt_args` under `[agents.<name>]`. An agent whose configured binary is another program SHALL get the prompt only through `prompt_args`.
 
 #### Scenario: Claude gets the prompt
 - **WHEN** the operator runs `c3po claude --model x`
@@ -217,6 +217,11 @@ The launcher SHALL start every harnessed agent, top-level, child, and task, with
 #### Scenario: The prompt separates a task from an ask
 - **WHEN** any harnessed agent starts
 - **THEN** its prompt SHALL say that a task is not answered by the pane it names and that an ask is how it gets that pane's own answer
+
+#### Scenario: The prompt names land
+- **WHEN** any harnessed agent starts
+- **THEN** its prompt SHALL say that `c3po harness land --session <id>` moves the repo's checkout to a committed task's branch when the checkout is clean and can fast-forward
+- **AND** that on a refusal the agent tells the operator and does not try to lock `.git` itself
 
 ### Requirement: The store is the one source of a Session's peer
 Every broker operation that needs a Session's peer, `send`, `inbox`, `read`, `reply`, `tasks`, `whoami`, and `links`, SHALL read it from `harness_session` in c3po's store. The broker's in-memory copy of a Session SHALL follow the store and SHALL NOT decide on its own who a Session is.

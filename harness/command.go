@@ -101,6 +101,15 @@ the launcher's broker, from inside a Session, and its setup outside
     branch stays c3po/<id> for the operator to merge. The Step is on the
     target, and its lever is reversible: nothing checked the content, and
     it sits on the target's branch
+  c3po harness land --session <id>
+    fast-forward the checkout listed under [[task]] for a task this Session
+    requested to that task's branch, with git merge --ff-only and hooks
+    off, and print the checkout and the commit it moved to. It refuses,
+    writing nothing, a task this Session did not request, a checkout that
+    is the task's worktree, is detached, has uncommitted or untracked
+    files, or cannot fast-forward. It does not rebase, force, or push, and
+    the branch stays. The sandbox still cannot write that checkout's .git
+    (inside a Session)
   c3po harness fetch [--session <id>] <remote> <branch>
   c3po harness rebase [--session <id>] <upstream>
   c3po harness push [--session <id>] <remote> <branch>
@@ -320,7 +329,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stdout, gap)
 		}
 		return 0
-	case "spawn", "task", "merge", "lease", "release", "inbox", "read", "watch", "whoami", "links", "tasks":
+	case "spawn", "task", "merge", "land", "lease", "release", "inbox", "read", "watch", "whoami", "links", "tasks":
 		return toBroker(args[0], args[1:], stdout, stderr)
 	case "send", "reply":
 		return bodyCommand(args[0], args[1:], stdout, stderr)

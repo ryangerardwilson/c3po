@@ -16,6 +16,7 @@ var opLevers = map[string]string{
 	"task":      "reversible: the task Session works on its own branch",
 	"merge":     "verified when the checks pass on the merged result, reversible when one fails and the merge is reversed",
 	"commit":    "reversible: the commit sits on the Session's branch",
+	"land":      "reversible: it fast-forwards a clean [[task]] checkout to a task branch, and the reflog holds the commit it left",
 	"fetch":     "verified: it only updates refs/remotes/<remote>/<branch>",
 	"rebase":    "reversible: it replays only the target Session's own branch in its worktree",
 	"push":      "reversible: it sends HEAD to the named branch without a force and refuses a non-fast-forward",

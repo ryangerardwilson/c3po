@@ -259,3 +259,52 @@ func TestHarnessStepPublishKeepsRows(t *testing.T) {
 		t.Fatal("an unknown action was taken")
 	}
 }
+
+func TestHarnessStepLandKeepsRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c3po.sqlite")
+	if err := sqliteExec(path, migrationTable); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations() {
+		if m.version > 23 {
+			break
+		}
+		if err := sqliteExec(path, migrationScript(m)); err != nil {
+			t.Fatalf("version %d: %v", m.version, err)
+		}
+	}
+	rows := "INSERT INTO harness_task(id, repo, requested_at, status) VALUES ('t1', '/r', 1, 'running');\n" +
+		"INSERT INTO harness_session(id, task_id, agent, repo, worktree, branch, base, scratch_dir, build_dir, started_at) " +
+		"VALUES ('s1', 't1', 'claude', '/r', '/w1', 'b', 'h', '/s', '/b', 1);\n" +
+		"INSERT INTO harness_step(id, session_id, action, attempted_at, outcome, detail) VALUES (7, 's1', 'rebase', 1, 'refused', 'x');\n" +
+		"INSERT INTO harness_check(session_id, step_id, name, result) VALUES ('s1', 7, 'git', 'refused')"
+	if err := sqliteExec(path, rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqliteExec(path, "INSERT INTO harness_step(session_id, action, attempted_at, outcome) VALUES ('s1', 'land', 1, 'executed')"); err == nil {
+		t.Fatal("version 23 took a land step")
+	}
+	if err := migrate(path); err != nil {
+		t.Fatal(err)
+	}
+	m := migrations()[23]
+	for i := 0; i < 2; i++ {
+		if err := sqliteExec(path, ".bail on\nBEGIN IMMEDIATE;\n"+m.sql+";\nCOMMIT;\n"); err != nil {
+			t.Fatalf("apply %d: %v", i, err)
+		}
+	}
+	if err := sqliteExec(path, "INSERT INTO harness_step(session_id, action, attempted_at, outcome) VALUES ('s1', 'land', 2, 'executed')"); err != nil {
+		t.Fatal(err)
+	}
+	want := `[{"id":7,"action":"rebase","name":"git"},{"id":8,"action":"land","name":null}]`
+	raw, err := sqliteRun(path, "SELECT s.id, s.action, c.name FROM harness_step s LEFT JOIN harness_check c ON c.step_id = s.id ORDER BY s.id", true)
+	if err != nil || compact(raw) != compact(want) {
+		t.Fatalf("steps\n got %s\nwant %s %v", compact(raw), want, err)
+	}
+	if raw, err := sqliteRun(path, "PRAGMA foreign_key_check", true); err != nil || compact(raw) != "" {
+		t.Fatalf("foreign keys %q %v", raw, err)
+	}
+	if err := sqliteExec(path, "UPDATE harness_step SET outcome = 'executed' WHERE id = 7"); err == nil {
+		t.Fatal("a refused step changed its outcome")
+	}
+}

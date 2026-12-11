@@ -96,6 +96,8 @@ func (b *Broker) handler(s *Session) brokerwire.Handler {
 				return readOnly(s, req, stderr)
 			}
 			return b.commit(s, req, stdout, stderr)
+		case "land":
+			return b.land(s, req, stdout, stderr)
 		case "fetch", "rebase", "push":
 			return b.publish(s, req, stdout, stderr)
 		case "lease":

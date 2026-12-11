@@ -262,8 +262,32 @@ func migrations() []migration {
 		// and making a trigger is safe to apply twice. Rollback: the
 		// previous binary writes no root peer on a Session.
 		{23, "harness-session-root-peer", harnessSessionRootPeer},
+		// A Step may be a land, for c3po harness land, which fast-forwards
+		// a [[task]] checkout to a task branch. harness_step is rebuilt as
+		// version 15 rebuilt it, with every row copied with its id and the
+		// outcome trigger the drop took made again. Rollback: the previous
+		// binary never writes a land.
+		{24, "harness-step-land", harnessStepLand},
 	}
 }
+
+const harnessStepLand = "" +
+	"CREATE TEMP TABLE harness_step_keep AS SELECT id, session_id, action, attempted_at, outcome, detail FROM harness_step;\n" +
+	"PRAGMA defer_foreign_keys = ON;\n" +
+	"DROP TABLE harness_step;\n" +
+	"CREATE TABLE harness_step (\n" +
+	"  id INTEGER PRIMARY KEY,\n" +
+	"  session_id TEXT NOT NULL REFERENCES harness_session(id),\n" +
+	"  action TEXT NOT NULL CHECK (action IN ('edit', 'run', 'commit', 'push', 'spawn', 'merge', 'message', 'delete', 'fetch', 'rebase', 'land')),\n" +
+	"  attempted_at INTEGER NOT NULL,\n" +
+	"  outcome TEXT NOT NULL CHECK (outcome IN ('refused', 'executed')),\n" +
+	"  detail TEXT NOT NULL DEFAULT ''\n" +
+	") STRICT;\n" +
+	"INSERT INTO harness_step(id, session_id, action, attempted_at, outcome, detail) " +
+	"SELECT id, session_id, action, attempted_at, outcome, detail FROM temp.harness_step_keep;\n" +
+	"DROP TABLE temp.harness_step_keep;\n" +
+	"CREATE TRIGGER IF NOT EXISTS harness_step_outcome BEFORE UPDATE OF outcome, session_id ON harness_step " +
+	"BEGIN SELECT RAISE(ABORT, 'a step''s outcome does not change'); END"
 
 const harnessAsk = "" +
 	"CREATE TEMP TABLE harness_link_keep AS SELECT id, from_peer_id, to_peer_id, allows, granted_at, revoked_at FROM harness_link;\n" +
