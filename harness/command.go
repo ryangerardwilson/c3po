@@ -179,6 +179,18 @@ the launcher's broker, from inside a Session, and its setup outside
     staged, with the operator's environment. The hash is the one the stage
     printed: when the staged argv's sha256 differs, nothing runs. A merge
     that re-reads as MERGED consumes the stage; a failed one stays staged
+  c3po harness nebula <args...>
+    what the nebula shim in a Session runs, and so what c3po pass reaches
+    there. nebula crypt goes to the broker, which runs nebula crypt outside
+    the sandbox with the operator's environment, where it reads the
+    1Password service account token, and returns its stdout and exit
+    status; the token stays outside the Session. Any vault and item the
+    account can read: <vault> <item>, load <vault>, <vault> -l, <vault>
+    --show <item>, get, list, describe, vaults, and items. create, put,
+    delete, copy, --create, --edit, --delete, and --template are refused,
+    and the operator runs them outside. A read is verified, and the Step
+    holds the command, never the secret. Any other nebula subcommand, and
+    nebula crypt outside a Session, execs the real nebula
   c3po harness launcher
     ask the broker to stage this Session's worktree file
     .config/hypr/launch-chromium-devtools.sh, or [launcher] path in the
@@ -304,7 +316,7 @@ the launcher's broker, from inside a Session, and its setup outside
 each executed Step names its lever: verified when the broker checked the
 outcome (a merge whose checks passed on the merged result, a gh pr merge
 re-read as MERGED) or ran a fixed read-only command (a gh read or run
-watch, tesseract list desktop); reversible for a
+watch, tesseract list desktop, a nebula crypt read); reversible for a
 content-bearing change it did not judge (a commit on the Session's branch,
 a stage, an apply that kept a backup, gh pr create, a merge reversed after
 a failed check). After a launcher, tesseract, or gh stage the broker copies
@@ -359,6 +371,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return staleCommand(args[1:], stdout, stderr)
 	case "gh":
 		return ghCommand(args[1:], stdout, stderr)
+	case "nebula":
+		return nebulaCommand(args[1:], stdout, stderr)
 	case "launcher":
 		return launcherCommand(args[1:], stdout, stderr)
 	}

@@ -317,6 +317,9 @@ start an agent inside the harness
   c3po grok --resume, -r, --continue, and -c reopen that Grok session's worktree.
   Credentials come from
   nebula crypt load <vault> ([agents.<name>] vault in the harness config).
+  Inside, c3po pass and nebula crypt reads go to the broker, which runs
+  nebula crypt outside the sandbox; the service account token stays hidden,
+  and create, edit, delete, and template are refused.
   On exit the broker reports each file changed outside it as a bypass.
   The launcher prints the Session's identity line, the one c3po harness
   whoami prints, and gives the agent the harness prompt: its own messaging

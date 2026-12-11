@@ -108,6 +108,8 @@ func (b *Broker) handler(s *Session) brokerwire.Handler {
 			return b.tesseract(s, req, stdout, stderr)
 		case "gh":
 			return b.gh(s, req, stdout, stderr)
+		case "crypt":
+			return b.crypt(s, req, stdout, stderr)
 		case "launcher":
 			return b.launcher(s, req, stdout, stderr)
 		case "send":

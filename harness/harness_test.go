@@ -12,11 +12,12 @@ import (
 	"github.com/ryangerardwilson/c3po/ast"
 	"github.com/ryangerardwilson/c3po/harness/internal/landlock"
 	"github.com/ryangerardwilson/c3po/internal/brokerwire"
+	"github.com/ryangerardwilson/c3po/pass"
 	"github.com/ryangerardwilson/c3po/skills"
 )
 
 // TestMain lets the test binary stand in for c3po inside a sandbox:
-// __confine, ast, harness, skills, and claude run as c3po would, and dial
+// __confine, ast, harness, skills, pass, and claude run as c3po would, and dial
 // connects to a UNIX socket.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
@@ -29,6 +30,8 @@ func TestMain(m *testing.M) {
 			os.Exit(Run(os.Args[2:], os.Stdout, os.Stderr))
 		case "skills":
 			os.Exit(skills.Run(os.Args[2:], os.Stdout, os.Stderr))
+		case "pass":
+			os.Exit(pass.Run(os.Args[2:], os.Stdout, os.Stderr))
 		case "claude":
 			os.Exit(Agent("claude")(os.Args[2:], os.Stdout, os.Stderr))
 		case "dial":
