@@ -107,9 +107,14 @@ the launcher's broker, from inside a Session, and its setup outside
     off, and print the checkout and the commit it moved to. It refuses,
     writing nothing, a task this Session did not request, a checkout that
     is the task's worktree, is detached, has uncommitted or untracked
-    files, or cannot fast-forward. It does not rebase, force, or push, and
-    the branch stays. The sandbox still cannot write that checkout's .git
-    (inside a Session)
+    files, or cannot fast-forward, unless the task was cut from a branch
+    with --base: then it fast-forwards that branch with git update-ref,
+    leaves the checkout's HEAD where it is, and fast-forward pushes the
+    branch to its upstream, leaving the remote alone when that is not a
+    fast-forward. It refuses a base branch that is missing, checked out,
+    or not an ancestor of the task's branch. It does not rebase or force,
+    and the task branch stays. The sandbox still cannot write that
+    checkout's .git (inside a Session)
   c3po harness fetch [--session <id>] <remote> <branch>
   c3po harness rebase [--session <id>] <upstream>
   c3po harness push [--session <id>] <remote> <branch>

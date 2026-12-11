@@ -114,7 +114,7 @@ func (b *Broker) openRoot(p Profile, dir, pane, peer string, stderr io.Writer) (
 		s.ParentID, s.TaskID, s.Depth, s.PeerID = parent.ID, parent.TaskID, parent.Depth+1, ""
 	} else {
 		s.TaskID = newID()
-		if err := insertTask(s.TaskID, s.Repo, ""); err != nil {
+		if err := insertTask(s.TaskID, s.Repo, "", ""); err != nil {
 			return nil, err
 		}
 	}

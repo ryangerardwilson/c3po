@@ -268,8 +268,35 @@ func migrations() []migration {
 		// outcome trigger the drop took made again. Rollback: the previous
 		// binary never writes a land.
 		{24, "harness-step-land", harnessStepLand},
+		// A Task records the branch it was cut from when c3po harness task
+		// named one with --base; NULL is a commit, another ref, or HEAD.
+		// c3po harness land fast-forwards that branch when the checkout
+		// cannot. harness_task is rebuilt as version 14 rebuilt it: the
+		// copy takes base_branch when the column is already there and NULL
+		// when it is not, and Session rows keep pointing at their Task
+		// through the deferred foreign key check. Rollback: the previous
+		// binary ignores the column.
+		{25, "harness-task-base-branch", harnessTaskBaseBranch},
 	}
 }
+
+const harnessTaskBaseBranch = "" +
+	"CREATE TEMP TABLE harness_task_keep AS SELECT id, repo, requested_at, ended_at, status, requested_by, base_branch " +
+	"FROM harness_task NATURAL LEFT JOIN (SELECT NULL AS base_branch);\n" +
+	"PRAGMA defer_foreign_keys = ON;\n" +
+	"DROP TABLE harness_task;\n" +
+	"CREATE TABLE harness_task (\n" +
+	"  id TEXT PRIMARY KEY CHECK (id <> ''),\n" +
+	"  repo TEXT NOT NULL CHECK (repo <> ''),\n" +
+	"  requested_at INTEGER NOT NULL,\n" +
+	"  ended_at INTEGER,\n" +
+	"  status TEXT NOT NULL CHECK (status IN ('running', 'ended', 'abandoned')),\n" +
+	"  requested_by TEXT CHECK (requested_by IS NULL OR requested_by <> ''),\n" +
+	"  base_branch TEXT CHECK (base_branch IS NULL OR base_branch <> '')\n" +
+	") STRICT;\n" +
+	"INSERT INTO harness_task(id, repo, requested_at, ended_at, status, requested_by, base_branch) " +
+	"SELECT id, repo, requested_at, ended_at, status, requested_by, base_branch FROM temp.harness_task_keep;\n" +
+	"DROP TABLE temp.harness_task_keep"
 
 const harnessStepLand = "" +
 	"CREATE TEMP TABLE harness_step_keep AS SELECT id, session_id, action, attempted_at, outcome, detail FROM harness_step;\n" +

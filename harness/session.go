@@ -25,11 +25,15 @@ type Session struct {
 	Worktree string
 	Branch   string
 	Base     string
-	Scratch  string
-	Build    string
-	Pane     string
-	Socket   string
-	Depth    int
+	// BaseBranch is the local branch --base named when the worktree was
+	// cut from it, or "": c3po harness land fast-forwards it when the
+	// task's checkout cannot.
+	BaseBranch string
+	Scratch    string
+	Build      string
+	Pane       string
+	Socket     string
+	Depth      int
 	// RequestedBy is the Session that asked the broker for this one on
 	// another repo with c3po harness task.
 	RequestedBy string
@@ -110,6 +114,9 @@ func (b *Broker) open(o openSpec) (*Session, error) {
 		return nil, fmt.Errorf("%s is not a commit in %s", strings.TrimSuffix(rev, "^{commit}"), from)
 	}
 	s.Base = base
+	if o.Requester != nil {
+		s.BaseBranch = baseBranch(from, o.Base, base)
+	}
 	if err := s.makeDirs(); err != nil {
 		return nil, err
 	}
@@ -159,7 +166,7 @@ func (b *Broker) open(o openSpec) (*Session, error) {
 	}
 	if s.ParentID == "" {
 		s.TaskID = newID()
-		if err := insertTask(s.TaskID, s.Repo, s.RequestedBy); err != nil {
+		if err := insertTask(s.TaskID, s.Repo, s.RequestedBy, s.BaseBranch); err != nil {
 			return nil, err
 		}
 	}
@@ -248,6 +255,20 @@ var gitScoped = []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREF
 // gitEnv is this process's environment without gitScoped and with prompts
 // off. The rest, the credential helper's variables and SSH_AUTH_SOCK
 // among them, is kept.
+// baseBranch is the local branch rev names when it is one and is at
+// commit, or "": a commit, a tag, a remote-tracking ref, an expression
+// such as main~1, or HEAD names no branch a land could move.
+func baseBranch(dir, rev, commit string) string {
+	name := strings.TrimPrefix(rev, "refs/heads/")
+	if name == "" || name == "HEAD" {
+		return ""
+	}
+	if at, err := git(dir, "show-ref", "--verify", "--hash", "refs/heads/"+name); err != nil || at != commit {
+		return ""
+	}
+	return name
+}
+
 func gitEnv() []string {
 	var env []string
 	for _, kv := range os.Environ() {

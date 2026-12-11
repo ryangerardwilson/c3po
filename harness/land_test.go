@@ -21,11 +21,22 @@ type landWorld struct {
 
 func newLandWorld(t *testing.T) landWorld {
 	t.Helper()
+	return newLandWorldFrom(t, nil)
+}
+
+// newLandWorldFrom is newLandWorld with the task cut from the base prepare
+// returns after it ran in the task's repo.
+func newLandWorldFrom(t *testing.T, prepare func(repo string) string) landWorld {
+	t.Helper()
 	w := newWorld(t)
 	requester := w.session()
 	other, _ := w.taskRepo()
+	base := ""
+	if prepare != nil {
+		base = prepare(other)
+	}
 	p, _ := w.broker.Config.Profile("claude", w.home)
-	task, why, err := w.broker.openTask(requester, p, other, taskRequest{agent: "claude"})
+	task, why, err := w.broker.openTask(requester, p, other, taskRequest{agent: "claude", base: base})
 	if why != "" || err != nil {
 		t.Fatalf("task %s %v", why, err)
 	}

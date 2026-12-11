@@ -43,6 +43,7 @@ type publishTarget struct {
 	Worktree    string `json:"worktree"`
 	Branch      string `json:"branch"`
 	RequestedBy string `json:"requested_by"`
+	BaseBranch  string `json:"base_branch"`
 	Jobs        int    `json:"jobs"`
 }
 
@@ -226,7 +227,7 @@ func publishTargetFor(caller *Session, id string) (publishTarget, string) {
 		return publishTarget{}, fmt.Sprintf("session %s is read-only; it cannot commit, fetch, rebase, or push", caller.ID)
 	}
 	var rows []publishTarget
-	err := sqlxdb.Query("SELECT s.id, s.worktree, s.branch, COALESCE(t.requested_by, '') AS requested_by, "+
+	err := sqlxdb.Query("SELECT s.id, s.worktree, s.branch, COALESCE(t.requested_by, '') AS requested_by, COALESCE(t.base_branch, '') AS base_branch, "+
 		"(SELECT COUNT(*) FROM harness_lease l WHERE l.session_id = s.id AND l.kind = 'job') AS jobs "+
 		"FROM harness_session s JOIN harness_task t ON t.id = s.task_id WHERE s.id = "+q(id), &rows)
 	if err != nil {

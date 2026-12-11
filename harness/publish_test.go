@@ -318,7 +318,7 @@ func TestFanOutIgnoresAnEndedTask(t *testing.T) {
 	w := newWorld(t)
 	w.broker.Config.Spawn = Limits{Depth: 2, FanOut: 1, Budget: 3}
 	s := w.session()
-	if err := insertTask("ended", w.repo, s.ID); err != nil {
+	if err := insertTask("ended", w.repo, s.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := sqlxdb.Exec("UPDATE harness_task SET ended_at = 1, status = 'ended' WHERE id = 'ended'"); err != nil {
@@ -327,7 +327,7 @@ func TestFanOutIgnoresAnEndedTask(t *testing.T) {
 	if why := w.broker.overLimit(s); why != "" {
 		t.Fatalf("an ended task took fan-out: %s", why)
 	}
-	if err := insertTask("live", w.repo, s.ID); err != nil {
+	if err := insertTask("live", w.repo, s.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if why := w.broker.overLimit(s); !strings.Contains(why, "fan-out") {
@@ -337,7 +337,7 @@ func TestFanOutIgnoresAnEndedTask(t *testing.T) {
 	if why := w.broker.overLimit(s); why != "" {
 		t.Fatalf("the ended task took budget: %s", why)
 	}
-	if err := insertTask("live2", w.repo, s.ID); err != nil {
+	if err := insertTask("live2", w.repo, s.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if why := w.broker.overLimit(s); !strings.Contains(why, "budget") {

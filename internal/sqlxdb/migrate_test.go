@@ -308,3 +308,47 @@ func TestHarnessStepLandKeepsRows(t *testing.T) {
 		t.Fatal("a refused step changed its outcome")
 	}
 }
+
+func TestHarnessTaskBaseBranchKeepsRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c3po.sqlite")
+	if err := sqliteExec(path, migrationTable); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range migrations() {
+		if m.version > 24 {
+			break
+		}
+		if err := sqliteExec(path, migrationScript(m)); err != nil {
+			t.Fatalf("version %d: %v", m.version, err)
+		}
+	}
+	rows := "INSERT INTO harness_task(id, repo, requested_at, status, requested_by) VALUES ('t1', '/r', 1, 'running', 'r1');\n" +
+		"INSERT INTO harness_session(id, task_id, agent, repo, worktree, branch, base, scratch_dir, build_dir, started_at) " +
+		"VALUES ('s1', 't1', 'claude', '/r', '/w1', 'b', 'h', '/s', '/b', 1)"
+	if err := sqliteExec(path, rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(path); err != nil {
+		t.Fatal(err)
+	}
+	m := migrations()[24]
+	for i := 0; i < 2; i++ {
+		if err := sqliteExec(path, ".bail on\nBEGIN IMMEDIATE;\n"+m.sql+";\nCOMMIT;\n"); err != nil {
+			t.Fatalf("apply %d: %v", i, err)
+		}
+	}
+	if err := sqliteExec(path, "INSERT INTO harness_task(id, repo, requested_at, status, base_branch) VALUES ('t2', '/r', 2, 'running', 'feat')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := sqliteExec(path, "INSERT INTO harness_task(id, repo, requested_at, status, base_branch) VALUES ('t3', '/r', 3, 'running', '')"); err == nil {
+		t.Fatal("an empty base branch was taken")
+	}
+	want := `[{"id":"t1","requested_by":"r1","base_branch":null,"sessions":1},{"id":"t2","requested_by":null,"base_branch":"feat","sessions":0}]`
+	raw, err := sqliteRun(path, "SELECT t.id, t.requested_by, t.base_branch, (SELECT COUNT(*) FROM harness_session s WHERE s.task_id = t.id) AS sessions FROM harness_task t ORDER BY t.id", true)
+	if err != nil || compact(raw) != compact(want) {
+		t.Fatalf("tasks\n got %s\nwant %s %v", compact(raw), want, err)
+	}
+	if raw, err := sqliteRun(path, "PRAGMA foreign_key_check", true); err != nil || compact(raw) != "" {
+		t.Fatalf("foreign keys %q %v", raw, err)
+	}
+}
