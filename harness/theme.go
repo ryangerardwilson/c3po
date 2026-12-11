@@ -1,9 +1,11 @@
 package harness
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -15,13 +17,13 @@ import (
 )
 
 // themeSource is the tesseract theme directory in a Session's worktree that
-// tesseract apply theme stages. The agent never names it.
+// tesseract apply theme applies. The agent never names it.
 const themeSource = "theme"
 
-// The files a theme stage keeps in the Session's deploy directory beside
-// tesseractPending: the staged theme, a diff against the installed theme,
+// The files a theme apply keeps in the Session's deploy directory: the
+// copy it applies, removed afterward, a diff against the installed theme,
 // and copies of the installed and the current theme kept before the first
-// stage.
+// apply.
 const (
 	themePending       = "theme.pending"
 	themeDiff          = "theme.diff"
@@ -42,17 +44,20 @@ func installedThemes(home string) (installed, current string) {
 		filepath.Join(home, ".local", "state", "omarchy", "current", "theme")
 }
 
-// stageTheme stages tesseract apply theme with the Session's own theme/:
-// it copies the worktree's theme directory into the deploy directory and
-// stages the argv apply theme <that copy>, so the apply writes the bytes
-// the agent edited, never the main checkout's. It writes a diff against
-// the installed theme, keeps a copy of both installed themes unless one is
-// already kept, prints the SHA-256 that covers the argv and every staged
-// file, and copies the apply line to the operator's clipboard. Neither
-// installed theme is written. The caller holds b.mu.
-func (b *Broker) stageTheme(s *Session, req brokerwire.Request, dir string, refuse func(string, int) int, stdout, stderr io.Writer) int {
+// applyTheme applies the Session's own theme/ in the same request: it
+// copies the worktree's theme directory into the deploy directory, writes
+// a diff against the installed theme, keeps a copy of both installed
+// themes unless one is already kept, and runs tesseract apply theme <that
+// copy> outside the sandbox with the operator's environment in the home
+// directory, so the bytes written are the ones the agent edited, never the
+// main checkout's. A theme is only copied files and a background reload,
+// so no operator apply line is printed; any other desktop command is still
+// staged for the operator. A failed apply puts back every file it touched.
+// The step records the SHA-256 over the argv and every copied file. The
+// caller holds b.mu.
+func (b *Broker) applyTheme(s *Session, req brokerwire.Request, dir string, refuse func(string, int) int, stdout, stderr io.Writer) int {
 	if len(req.Args) != 2 {
-		return refuse(fmt.Sprintf("apply theme takes no directory; the broker stages only %s/ in this Session's worktree, not %s", themeSource, strings.Join(req.Args[2:], " ")), 2)
+		return refuse(fmt.Sprintf("apply theme takes no directory; the broker applies only %s/ in this Session's worktree, not %s", themeSource, strings.Join(req.Args[2:], " ")), 2)
 	}
 	src, err := themeSourceDir(s.Worktree)
 	if err != nil {
@@ -62,16 +67,14 @@ func (b *Broker) stageTheme(s *Session, req brokerwire.Request, dir string, refu
 	if err := copyThemeTree(src, pending); err != nil {
 		return refuse(err.Error(), 1)
 	}
-	argv, err := json.Marshal([]string{"apply", "theme", pending})
+	defer os.RemoveAll(pending)
+	argv := []string{"apply", "theme", pending}
+	body, err := json.Marshal(argv)
 	if err != nil {
 		return refuse(err.Error(), 1)
 	}
-	staged, err := themeStageBytes(argv, pending)
+	staged, err := themeStageBytes(body, pending)
 	if err != nil {
-		return refuse(err.Error(), 1)
-	}
-	argvPath := filepath.Join(dir, tesseractPending)
-	if err := writePrivate(argvPath, argv); err != nil {
 		return refuse(err.Error(), 1)
 	}
 	installed, current := installedThemes(b.Host.Home)
@@ -81,16 +84,111 @@ func (b *Broker) stageTheme(s *Session, req brokerwire.Request, dir string, refu
 	if err := keepThemeBackups(installed, current, dir); err != nil {
 		return refuse(err.Error(), 1)
 	}
-	detail := "stage tesseract apply theme from " + src
-	checks := []Check{{Name: "tesseract", Result: "allowed"}, {Name: "stage", Result: "passed", Detail: pending}, lever(leverReversible)}
-	if err := recordStep(s.ID, "run", "executed", detail, checks); err != nil {
-		fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
+	before, err := snapshotTheme(pending, installed, current)
+	if err != nil {
+		return refuse(err.Error(), 1)
 	}
 	hash := stageHash(staged)
-	apply := fmt.Sprintf("c3po harness tesseract apply --session %s --expect-hash %s", s.ID, hash)
-	fmt.Fprintf(stdout, "staged tesseract apply theme from %s in %s, sha256 %s; operator applies with: %s\n", src, pending, hash, apply)
-	b.copyApplyLine(apply, stderr)
-	return 0
+	code, err := b.runTesseract(argv, stdout, stderr)
+	if err != nil {
+		return refuse(err.Error(), 127)
+	}
+	detail := fmt.Sprintf("apply tesseract theme from %s, sha256 %s", src, hash)
+	checks := []Check{{Name: "tesseract", Result: "allowed"}, exitCheck(code)}
+	backups := fmt.Sprintf("%s and %s", filepath.Join(dir, themeBackup), filepath.Join(dir, themeCurrentBackup))
+	if code != 0 {
+		restore := Check{Name: "restore", Result: "passed"}
+		if err := restoreTheme(before); err != nil {
+			restore = Check{Name: "restore", Result: "failed", Detail: err.Error()}
+			fmt.Fprintf(stderr, "c3po: broker: tesseract apply theme exited %d and the previous theme was not put back: %v; the backup is kept in %s\n", code, err, backups)
+		} else {
+			fmt.Fprintf(stderr, "c3po: broker: tesseract apply theme exited %d; the previous theme is left in %s and %s\n", code, installed, current)
+		}
+		checks = append(checks, restore)
+	} else {
+		fmt.Fprintf(stdout, "applied tesseract theme from %s, sha256 %s; the backup is kept in %s, the diff in %s\n", src, hash, backups, filepath.Join(dir, themeDiff))
+	}
+	if err := recordStep(s.ID, "run", "executed", detail, append(checks, lever(leverReversible))); err != nil {
+		fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
+	}
+	return code
+}
+
+// themeFile is a file an apply theme may write, as it was before: its
+// bytes and mode, or had false when it did not exist.
+type themeFile struct {
+	path string
+	body []byte
+	perm fs.FileMode
+	had  bool
+}
+
+// snapshotTheme reads, under each destination, every file of the theme
+// at pending, so a failed apply can put them back. A path that is neither
+// a regular file nor missing is not a file the apply can write, and is
+// left out.
+func snapshotTheme(pending string, dests ...string) ([]themeFile, error) {
+	var files []themeFile
+	err := filepath.WalkDir(pending, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(pending, path)
+		if err != nil {
+			return err
+		}
+		for _, dest := range dests {
+			f, ok, err := readThemeFile(filepath.Join(dest, rel))
+			if err != nil {
+				return err
+			}
+			if ok {
+				files = append(files, f)
+			}
+		}
+		return nil
+	})
+	return files, err
+}
+
+func readThemeFile(path string) (themeFile, bool, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return themeFile{path: path}, true, nil
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return themeFile{}, false, err
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return themeFile{}, false, err
+	}
+	return themeFile{path: path, body: body, perm: info.Mode().Perm(), had: true}, true, nil
+}
+
+// restoreTheme puts every snapshotted file back as it was: a file that did
+// not exist is removed, and one that changed is replaced by a rename in
+// its directory. A file already as it was is not touched.
+func restoreTheme(files []themeFile) error {
+	var errs []error
+	for _, f := range files {
+		now, _, err := readThemeFile(f.path)
+		switch {
+		case err != nil:
+			errs = append(errs, err)
+		case !f.had:
+			if err := os.Remove(f.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, err)
+			}
+		case !now.had || now.perm != f.perm || !bytes.Equal(now.body, f.body):
+			if err := writePrivate(f.path, f.body); err != nil {
+				errs = append(errs, err)
+			} else if err := os.Chmod(f.path, f.perm); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // themeSourceDir is the worktree's theme directory. Neither it nor the
@@ -166,7 +264,7 @@ func themeFileMode(mode fs.FileMode) fs.FileMode {
 	return 0o644
 }
 
-// themeEntry is one staged theme file in the bytes a theme stage's hash
+// themeEntry is one copied theme file in the bytes a theme apply's hash
 // covers.
 type themeEntry struct {
 	Path   string `json:"path"`
@@ -174,10 +272,10 @@ type themeEntry struct {
 	SHA256 string `json:"sha256"`
 }
 
-// themeStageBytes are the bytes a theme stage's hash covers: the staged
-// argv, then a JSON list of every file under the staged theme with its
-// mode and SHA-256, so an edit to the staged copy after review changes the
-// hash. A symlink or any other kind of file is refused.
+// themeStageBytes are the bytes a theme apply's hash covers: the argv,
+// then a JSON list of every file under the copied theme with its mode and
+// SHA-256, so the step names exactly the bytes applied. A symlink or any
+// other kind of file is refused.
 func themeStageBytes(argv []byte, pending string) ([]byte, error) {
 	var entries []themeEntry
 	err := filepath.WalkDir(pending, func(path string, d fs.DirEntry, err error) error {
@@ -217,7 +315,7 @@ func themeStageBytes(argv []byte, pending string) ([]byte, error) {
 }
 
 // keepThemeDiff writes a diff from the installed theme, or from nothing
-// when there is none, to the staged one.
+// when there is none, to the copied one.
 func keepThemeDiff(installed, pending, dir string) error {
 	from := installed
 	if _, err := os.Lstat(installed); err != nil {

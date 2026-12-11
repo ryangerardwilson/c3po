@@ -120,22 +120,22 @@ the launcher's broker, from inside a Session, and its setup outside
   c3po harness tesseract <args...>
     what the tesseract shim in a Session runs. list desktop goes to the
     broker, which runs it outside the sandbox and only prints. set,
-    register, unregister, apply theme, and apply, snapshot, or restore
-    desktop ([tesseract] stage in the harness config) go to the broker,
-    which does not run them: it stages the argv, replacing any earlier
-    stage, in the Session's deploy directory, prints its sha256, and live
-    Hypr stays unchanged. apply theme takes no directory: the broker copies
-    this Session's worktree theme/ into the deploy directory, stages apply
-    theme <that copy>, writes a diff against
-    ~/.config/omarchy/themes/tesseract, keeps a copy of it and of
-    ~/.local/state/omarchy/current/theme, and its sha256 covers every
-    staged file. Any other command runs tesseract here
+    register, unregister, and apply, snapshot, or restore desktop
+    ([tesseract] stage in the harness config) go to the broker, which does
+    not run them: it stages the argv, replacing any earlier stage, in the
+    Session's deploy directory, prints its sha256, and live Hypr stays
+    unchanged. apply theme takes no directory: the broker copies this
+    Session's worktree theme/ into the deploy directory, writes a diff
+    against ~/.config/omarchy/themes/tesseract, keeps a copy of it and of
+    ~/.local/state/omarchy/current/theme, and runs tesseract apply theme
+    <that copy> outside the sandbox at once, with no operator apply; a
+    failed apply puts the previous theme back. Any other command runs
+    tesseract here
   c3po harness tesseract apply --session <id> --expect-hash <sha256>
     the operator, outside every Session, runs the desktop command that
     Session staged, with the operator's environment in the home directory,
-    after keeping a copy of ~/.config/hypr, or of both installed themes for
-    apply theme, in the deploy directory. The hash is the one the stage
-    printed: when the staged argv's sha256, or a staged theme file's,
+    after keeping a copy of ~/.config/hypr in the deploy directory. The
+    hash is the one the stage printed: when the staged argv's sha256
     differs, nothing runs and the current hash is printed. It prints the
     command before running it; a failed run stays staged
   c3po harness gh <args...>

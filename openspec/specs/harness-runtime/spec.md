@@ -73,35 +73,6 @@ A child Session MUST NOT be wider than its parent in anything the parent grants.
 - **WHEN** it asks for a Claude child with `--writable ~/.grok`
 - **THEN** the broker MUST refuse the spawn as `spawn_scope`
 
-### Requirement: The broker stages the worktree's tesseract theme
-
-`apply theme` SHALL be in the default `[tesseract] stage` list, so `tesseract apply theme` inside a Session SHALL go to the broker and SHALL NOT run in the sandbox. The broker MUST refuse it with any further argument, and MUST refuse it when the worktree has no `theme/` directory holding `colors.toml`, or when `theme/` holds a symlink or any file that is not regular. Otherwise it SHALL copy the worktree's `theme/`, without `.git`, into the Session's deploy directory, each file 0755 when it was executable and 0644 otherwise, and SHALL stage the argv `apply theme <that copy>`, replacing any earlier stage. It SHALL write a diff from `~/.config/omarchy/themes/tesseract` to the copy, SHALL keep a copy of that directory and of `~/.local/state/omarchy/current/theme` unless one is already kept, and SHALL print a sha256 over the staged argv and the path, mode, and sha256 of every staged file, with the apply line, which it SHALL copy to the operator's clipboard. Neither installed theme SHALL be written by the stage. `c3po harness tesseract apply --session <id> --expect-hash <hex>` SHALL recompute that sha256 and, when it differs, SHALL run nothing and print the current hash. When it matches, it SHALL run the staged argv with the operator's environment in the home directory, so the bytes written are the ones the agent edited and never the main checkout's, and a successful run SHALL remove the argv and the staged copy.
-
-#### Scenario: A theme edit is staged from the worktree
-
-- **GIVEN** an agent in a Session changed `theme/alacritty.toml` in its worktree
-- **WHEN** it runs `tesseract apply theme`
-- **THEN** the deploy directory SHALL hold a copy of that `theme/`, a diff against the installed theme, and a copy of both installed themes
-- **AND** the installed themes SHALL be unchanged and the printed apply line SHALL name the hash
-
-#### Scenario: The apply writes the staged bytes
-
-- **GIVEN** a staged theme and the hash it printed
-- **WHEN** the worktree's `theme/` changes and the operator runs the apply line outside the Session
-- **THEN** `tesseract apply theme <staged copy>` SHALL run with the operator's environment
-- **AND** the staged copy SHALL be gone afterward
-
-#### Scenario: A staged file changed after review
-
-- **GIVEN** a staged theme whose `alacritty.toml` changed after the hash was printed
-- **WHEN** the operator applies with that hash
-- **THEN** nothing SHALL run, the current hash SHALL be printed, and the refusal SHALL be recorded
-
-#### Scenario: The agent names a directory
-
-- **WHEN** an agent runs `tesseract apply theme /etc`
-- **THEN** the broker SHALL refuse it and stage nothing
-
 ### Requirement: watch reaches the broker
 
 `c3po harness watch <message-id>` and `c3po harness watch jfdi <request>` SHALL be sent to the Session's broker as `inbox` and `read` are. Outside a Session they SHALL fail with "not inside a harness Session", never as an unknown command.
@@ -115,4 +86,38 @@ A child Session MUST NOT be wider than its parent in anything the parent grants.
 
 - **WHEN** an agent runs `c3po harness watch jfdi` with no request
 - **THEN** the broker SHALL answer with its usage line
+
+### Requirement: The broker applies the worktree's tesseract theme
+
+`apply theme` SHALL be in the default `[tesseract] stage` list, so `tesseract apply theme` inside a Session SHALL go to the broker and SHALL NOT run in the sandbox. The broker MUST refuse it with any further argument, and MUST refuse it when the worktree has no `theme/` directory holding `colors.toml`, or when `theme/` holds a symlink or any file that is not regular. Otherwise it SHALL copy the worktree's `theme/`, without `.git`, into the Session's deploy directory, each file 0755 when it was executable and 0644 otherwise. It SHALL write a diff from `~/.config/omarchy/themes/tesseract` to the copy, and SHALL keep a copy of that directory and of `~/.local/state/omarchy/current/theme` unless one is already kept. Then, in the same request, it SHALL run `tesseract apply theme <that copy>` outside the sandbox with the operator's environment in the home directory, so the bytes written are the ones the agent edited and never the main checkout's. It SHALL print what was written and where the backup is kept. It SHALL NOT print an operator apply line or copy one to the clipboard, and SHALL NOT stage or replace a stage. The run Step SHALL record a sha256 over the argv and the path, mode, and sha256 of every copied file. When the apply fails, the broker SHALL put back every file of the theme under both installed themes as it was before the apply, and SHALL say that the previous theme is left. The copy SHALL be removed afterward.
+
+Every other staged command, including the desktop, launcher, and `gh` stages, SHALL still wait for the operator. `c3po harness tesseract apply` SHALL still refuse inside a Session, and SHALL refuse a staged `apply theme` left by an older c3po.
+
+#### Scenario: A theme edit is applied from the worktree
+
+- **GIVEN** an agent in a Session changed `theme/alacritty.toml` in its worktree
+- **WHEN** it runs `tesseract apply theme`
+- **THEN** `tesseract apply theme <copy>` SHALL run outside the sandbox with the operator's environment
+- **AND** both installed themes SHALL hold the edited bytes
+- **AND** the deploy directory SHALL hold a diff and a copy of both themes as they were
+- **AND** no operator apply line SHALL be printed
+
+#### Scenario: A failed apply leaves the previous theme
+
+- **GIVEN** `tesseract apply theme` fails after writing the installed theme
+- **WHEN** the broker sees the failure
+- **THEN** both installed themes SHALL be as they were before the apply
+- **AND** the broker SHALL say that the previous theme is left
+
+#### Scenario: A desktop stage still waits
+
+- **GIVEN** an agent in a Session staged `tesseract apply desktop`
+- **WHEN** it runs `tesseract apply theme`, and then `c3po harness tesseract apply` with the desktop hash
+- **THEN** the desktop stage SHALL be unchanged
+- **AND** the apply inside the Session SHALL be refused
+
+#### Scenario: The agent names a directory
+
+- **WHEN** an agent runs `tesseract apply theme /etc`
+- **THEN** the broker SHALL refuse it and write nothing
 

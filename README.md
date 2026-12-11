@@ -117,7 +117,7 @@ c3po harness gh apply --session <id> --expect-hash <sha256>
 
 If the stage changed since you reviewed it, nothing is applied. On a desktop the broker also copies the apply line it printed to your clipboard, and never anything the agent wrote.
 
-`tesseract apply theme` in a Session on tesseract stages the Session's own `theme/`: the broker copies it into the deploy directory, writes `theme.diff` against `~/.config/omarchy/themes/tesseract`, and keeps a copy of that and of `~/.local/state/omarchy/current/theme`. Its sha256 covers every staged file. The apply runs `tesseract apply theme` on that copy, which writes both installed themes and reloads the background on screen, without `install.sh`.
+`tesseract apply theme` in a Session on tesseract applies the Session's own `theme/` in the same request, with no operator apply. The broker copies it into the deploy directory, writes `theme.diff` against `~/.config/omarchy/themes/tesseract`, and keeps a copy of that and of `~/.local/state/omarchy/current/theme`. Then it runs `tesseract apply theme` on that copy outside the sandbox. That writes both installed themes and reloads the background on screen, without `install.sh` or `omarchy theme set`. A failed apply puts the previous theme back. The step records a sha256 over every copied file. Desktop, launcher, and `gh` stages still wait for the operator.
 
 ### gh
 

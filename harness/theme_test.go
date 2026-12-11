@@ -4,17 +4,37 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 )
 
-// themeWorld is a tesseractWorld whose Session's worktree holds a theme/
-// with opacity 0.1, and whose home holds the installed theme with 0.5.
+// fakeThemeTesseract is tesseract apply theme <dir> that writes every file
+// of dir onto the installed and the current theme, and exits 7 after the
+// first when dir holds a file named fail. Any other command exits 9.
+const fakeThemeTesseract = `#!/bin/sh
+echo "fake tesseract $*"
+echo "home=$HOME broker=${C3PO_BROKER:-none}"
+[ "$1 $2" = "apply theme" ] || exit 9
+for dest in "$HOME/.config/omarchy/themes/tesseract" "$HOME/.local/state/omarchy/current/theme"; do
+	mkdir -p "$dest" && cp -R "$3/." "$dest/" || exit 6
+	echo "wrote $dest"
+	[ -e "$3/fail" ] && exit 7
+done
+exit 0
+`
+
+// themeWorld is a tesseractWorld whose tesseract writes themes, whose
+// Session's worktree holds a theme/ with opacity 0.1, and whose home holds
+// the installed theme with 0.5.
 func themeWorld(t *testing.T) (*world, *Session) {
 	t.Helper()
-	w, _ := tesseractWorld(t)
+	w, fake := tesseractWorld(t)
+	if err := os.WriteFile(fake, []byte(fakeThemeTesseract), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	s := w.session()
 	theme := filepath.Join(s.Worktree, themeSource)
 	writeFile(t, filepath.Join(theme, "colors.toml"), "background = \"#000000\"\n")
@@ -29,7 +49,7 @@ func themeWorld(t *testing.T) (*world, *Session) {
 	return w, s
 }
 
-func stageThemeRequest(t *testing.T, s *Session, args ...string) (int, string, string) {
+func themeRequest(t *testing.T, s *Session, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
 	code, err := brokerwire.Call(s.Socket, brokerwire.Request{Op: "tesseract", Args: args, Dir: s.Worktree}, &stdout, &stderr)
@@ -39,121 +59,140 @@ func stageThemeRequest(t *testing.T, s *Session, args ...string) (int, string, s
 	return code, stdout.String(), stderr.String()
 }
 
-// The agent edits theme/ in its worktree and asks for tesseract apply
-// theme. The broker copies those bytes into the deploy directory, stages
-// apply theme <that copy>, keeps a diff and a copy of both installed
-// themes, and prints a hash that covers the copy. Neither installed theme
-// is written. An edit to the worktree after the stage does not reach the
-// apply, which runs tesseract apply theme on the staged copy with the
-// operator's environment and consumes the stage.
-func TestTesseractApplyThemeStagesTheWorktreeTheme(t *testing.T) {
+// assertThemeOpacity fails unless both installed themes' alacritty.toml
+// set opacity.
+func assertThemeOpacity(t *testing.T, w *world, opacity string) {
+	t.Helper()
+	installed, current := installedThemes(w.home)
+	for _, dir := range []string{installed, current} {
+		if got := readFile(t, filepath.Join(dir, "alacritty.toml")); got != "opacity = "+opacity+"\n" {
+			t.Fatalf("%s/alacritty.toml: %q, want opacity %s", dir, got, opacity)
+		}
+	}
+}
+
+var themeHashRE = regexp.MustCompile(`sha256 [0-9a-f]{64}; the backup is kept in `)
+
+// The agent edits theme/ in its worktree and runs tesseract apply theme.
+// The broker copies those bytes into the deploy directory, keeps a diff
+// and a copy of both installed themes, and runs tesseract apply theme on
+// the copy outside the sandbox, so both installed themes are written in
+// the same request. It prints what it wrote and where the backup is, and
+// no line for the operator. A second apply writes the new bytes and keeps
+// the backup from before the first.
+func TestTesseractApplyThemeAppliesTheWorktreeTheme(t *testing.T) {
 	w, s := themeWorld(t)
-	code, out, errOut := stageThemeRequest(t, s, "apply", "theme")
+	code, out, errOut := themeRequest(t, s, "apply", "theme")
 	dir := deployDir(s.Worktree)
 	pending := filepath.Join(dir, themePending)
-	argv := readFile(t, filepath.Join(dir, tesseractPending))
-	staged, err := themeStageBytes([]byte(argv), pending)
-	if err != nil {
-		t.Fatal(err)
+	installed, current := installedThemes(w.home)
+	if code != 0 || !strings.Contains(out, "fake tesseract apply theme "+pending+"\n") || !strings.Contains(out, "broker=none") ||
+		!strings.Contains(out, "wrote "+installed+"\nwrote "+current+"\n") || !themeHashRE.MatchString(out) {
+		t.Fatalf("apply theme: %d %q %q", code, out, errOut)
 	}
-	hash := stageHash(staged)
-	apply := "c3po harness tesseract apply --session " + s.ID + " --expect-hash " + hash
-	if code != 0 || !strings.Contains(out, "sha256 "+hash+"; operator applies with: "+apply+"\n") {
-		t.Fatalf("stage: %d %q %q", code, out, errOut)
+	if strings.Contains(out+errOut, "operator") || strings.Contains(out+errOut, "c3po harness tesseract apply") {
+		t.Fatalf("apply theme asked the operator: %q %q", out, errOut)
 	}
-	if want := `["apply","theme","` + pending + `"]`; argv != want {
-		t.Fatalf("argv %s, want %s", argv, want)
-	}
-	if got := readFile(t, filepath.Join(pending, "alacritty.toml")); got != "opacity = 0.1\n" {
-		t.Fatalf("staged alacritty.toml: %q", got)
-	}
-	if info, err := os.Stat(filepath.Join(pending, "hooks", "tesseract-theme")); err != nil || info.Mode().Perm() != 0o755 {
-		t.Fatalf("staged hook: %v %v", info, err)
+	assertThemeOpacity(t, w, "0.1")
+	if info, err := os.Stat(filepath.Join(installed, "hooks", "tesseract-theme")); err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatalf("installed hook: %v %v", info, err)
 	}
 	if diff := readFile(t, filepath.Join(dir, themeDiff)); !strings.Contains(diff, "-opacity = 0.5") || !strings.Contains(diff, "+opacity = 0.1") {
 		t.Fatalf("diff: %s", diff)
 	}
-	installed, current := installedThemes(w.home)
-	for _, path := range []string{
-		filepath.Join(installed, "alacritty.toml"), filepath.Join(current, "alacritty.toml"),
-		filepath.Join(dir, themeBackup, "alacritty.toml"), filepath.Join(dir, themeCurrentBackup, "alacritty.toml"),
-	} {
+	for _, path := range []string{filepath.Join(dir, tesseractPending), pending, filepath.Join(dir, tesseractHyprBackup)} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("a theme apply left %s: %v", path, err)
+		}
+	}
+	writeFile(t, filepath.Join(s.Worktree, themeSource, "alacritty.toml"), "opacity = 0.9\n")
+	if code, out, errOut := themeRequest(t, s, "apply", "theme"); code != 0 {
+		t.Fatalf("second apply theme: %d %q %q", code, out, errOut)
+	}
+	assertThemeOpacity(t, w, "0.9")
+	for _, path := range []string{filepath.Join(dir, themeBackup, "alacritty.toml"), filepath.Join(dir, themeCurrentBackup, "alacritty.toml")} {
 		if got := readFile(t, path); got != "opacity = 0.5\n" {
 			t.Fatalf("%s: %q", path, got)
 		}
 	}
-	writeFile(t, filepath.Join(s.Worktree, themeSource, "alacritty.toml"), "opacity = 0.9\n")
-	var stdout, stderr bytes.Buffer
-	if code := w.broker.tesseractApply(s.ID, hash, &stdout, &stderr); code != 0 {
-		t.Fatalf("apply: %d %s %s", code, stdout.String(), stderr.String())
+}
+
+// A tesseract apply theme that fails after writing the installed theme
+// leaves both themes as they were, and says so.
+func TestTesseractApplyThemeFailureLeavesThePreviousTheme(t *testing.T) {
+	w, s := themeWorld(t)
+	writeFile(t, filepath.Join(s.Worktree, themeSource, "fail"), "")
+	code, out, errOut := themeRequest(t, s, "apply", "theme")
+	installed, _ := installedThemes(w.home)
+	if code != 7 || !strings.Contains(out, "wrote "+installed+"\n") || !strings.Contains(errOut, "exited 7; the previous theme is left in") {
+		t.Fatalf("failed apply: %d %q %q", code, out, errOut)
 	}
-	if !strings.HasPrefix(stdout.String(), "apply theme "+pending+"\nfake tesseract apply theme "+pending+"\n") ||
-		!strings.Contains(stdout.String(), "broker=none") {
-		t.Fatalf("apply ran: %q", stdout.String())
-	}
-	for _, path := range []string{filepath.Join(dir, tesseractPending), pending} {
-		if _, err := os.Stat(path); !os.IsNotExist(err) {
-			t.Fatalf("the applied stage is still at %s: %v", path, err)
+	assertThemeOpacity(t, w, "0.5")
+	for _, name := range []string{"colors.toml", "fail", filepath.Join("hooks", "tesseract-theme")} {
+		if _, err := os.Stat(filepath.Join(installed, name)); !os.IsNotExist(err) {
+			t.Fatalf("a failed apply left %s: %v", name, err)
 		}
-	}
-	if _, err := os.Stat(filepath.Join(dir, tesseractHyprBackup)); !os.IsNotExist(err) {
-		t.Fatalf("a theme apply kept a Hypr backup: %v", err)
 	}
 }
 
-// A staged theme file changed after the operator's review changes the
-// hash: the apply with the reviewed hash runs nothing and names the
-// current one.
-func TestTesseractApplyThemePinsTheStagedFiles(t *testing.T) {
+// A theme apply does not reach any other desktop command: apply desktop in
+// the same Session is still only staged, stays staged across the theme
+// apply, and c3po harness tesseract apply inside the Session refuses it.
+// A theme stage left by an older c3po is refused by the operator's apply.
+func TestTesseractApplyThemeLeavesDesktopToTheOperator(t *testing.T) {
 	w, s := themeWorld(t)
-	if code, out, errOut := stageThemeRequest(t, s, "apply", "theme"); code != 0 {
-		t.Fatalf("stage: %d %q %q", code, out, errOut)
+	hash := stageHash([]byte(`["apply","desktop"]`))
+	code, out, errOut := themeRequest(t, s, "apply", "desktop")
+	if code != 0 || !strings.Contains(out, "operator applies with: c3po harness tesseract apply --session "+s.ID+" --expect-hash "+hash) {
+		t.Fatalf("apply desktop: %d %q %q", code, out, errOut)
 	}
-	dir := deployDir(s.Worktree)
-	pending := filepath.Join(dir, themePending)
-	argv := readFile(t, filepath.Join(dir, tesseractPending))
-	reviewed, err := themeStageBytes([]byte(argv), pending)
-	if err != nil {
-		t.Fatal(err)
+	if code, out, errOut := themeRequest(t, s, "apply", "theme"); code != 0 {
+		t.Fatalf("apply theme: %d %q %q", code, out, errOut)
 	}
-	writeFile(t, filepath.Join(pending, "alacritty.toml"), "opacity = 0.0\n")
-	now, err := themeStageBytes([]byte(argv), pending)
-	if err != nil {
-		t.Fatal(err)
+	pending := filepath.Join(deployDir(s.Worktree), tesseractPending)
+	if got := readFile(t, pending); got != `["apply","desktop"]` {
+		t.Fatalf("the desktop stage after a theme apply: %q", got)
 	}
+	if got := readFile(t, filepath.Join(w.home, ".config", "hypr", "hyprland.lua")); got != "-- main\n" {
+		t.Fatalf("hyprland.lua: %q", got)
+	}
+	t.Setenv(brokerwire.SocketEnv, s.Socket)
 	var stdout, stderr bytes.Buffer
-	code := w.broker.tesseractApply(s.ID, stageHash(reviewed), &stdout, &stderr)
-	if code == 0 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "sha256 "+stageHash(now)) {
-		t.Fatalf("stale apply: %d %q %q", code, stdout.String(), stderr.String())
+	if code := Run([]string{"tesseract", "apply", "--session", s.ID, "--expect-hash", hash}, &stdout, &stderr); code != 1 || !strings.Contains(stderr.String(), "outside every Session") {
+		t.Fatalf("apply inside the Session: %d %q %q", code, stdout.String(), stderr.String())
 	}
-	if _, err := os.Stat(filepath.Join(w.run, "tesseract-desktop")); !os.IsNotExist(err) {
-		t.Fatalf("tesseract ran: %v", err)
+	if got := readFile(t, pending); got != `["apply","desktop"]` {
+		t.Fatalf("the desktop stage after a refused apply: %q", got)
 	}
-	assertRefused(t, s, "run", "tesseract")
+	theme := []byte(`["apply","theme","` + filepath.Join(deployDir(s.Worktree), themePending) + `"]`)
+	writeFile(t, pending, string(theme))
+	stdout.Reset()
+	stderr.Reset()
+	if code := w.broker.tesseractApply(s.ID, stageHash(theme), &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "holds a theme stage") {
+		t.Fatalf("an old theme stage: %d %q %q", code, stdout.String(), stderr.String())
+	}
 }
 
 // apply theme names no directory, and a worktree without a theme, or with
-// a symlink in it, stages nothing.
+// a symlink in it, writes nothing.
 func TestTesseractApplyThemeReadsOnlyTheWorktreeTheme(t *testing.T) {
-	_, s := themeWorld(t)
-	if code, _, errOut := stageThemeRequest(t, s, "apply", "theme", "/etc"); code != 2 || !strings.Contains(errOut, "takes no directory") {
+	w, s := themeWorld(t)
+	if code, _, errOut := themeRequest(t, s, "apply", "theme", "/etc"); code != 2 || !strings.Contains(errOut, "takes no directory") {
 		t.Fatalf("a named directory: %d %q", code, errOut)
 	}
 	if err := os.Symlink("/etc/passwd", filepath.Join(s.Worktree, themeSource, "passwd")); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, errOut := stageThemeRequest(t, s, "apply", "theme"); code == 0 || !strings.Contains(errOut, "not a regular file") {
+	if code, _, errOut := themeRequest(t, s, "apply", "theme"); code == 0 || !strings.Contains(errOut, "not a regular file") {
 		t.Fatalf("a symlink: %d %q", code, errOut)
 	}
 	if err := os.RemoveAll(filepath.Join(s.Worktree, themeSource)); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, errOut := stageThemeRequest(t, s, "apply", "theme"); code != 2 || !strings.Contains(errOut, "no theme/") {
+	if code, _, errOut := themeRequest(t, s, "apply", "theme"); code != 2 || !strings.Contains(errOut, "no theme/") {
 		t.Fatalf("no theme: %d %q", code, errOut)
 	}
-	if _, err := os.Stat(filepath.Join(deployDir(s.Worktree), tesseractPending)); !os.IsNotExist(err) {
-		t.Fatalf("a refused request staged: %v", err)
-	}
+	assertThemeOpacity(t, w, "0.5")
 	assertRefused(t, s, "run", "tesseract")
 }
 

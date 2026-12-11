@@ -304,9 +304,9 @@ start an agent inside the harness
   the broker, the only writer of that worktree. The agent runs under
   Landlock: the worktree is read-only, secrets and escape sockets are
   hidden, and c3po ast patch, create, append, delete, move, and apply go
-  through the broker. tesseract list desktop runs in the broker; set,
-  register, unregister, apply theme (with the worktree's theme/), and
-  apply, snapshot, and restore desktop are staged for the operator's c3po harness tesseract apply --session <id>
+  through the broker. tesseract list desktop runs in the broker, and so
+  does apply theme, with the worktree's theme/; set, register, unregister,
+  and apply, snapshot, and restore desktop are staged for the operator's c3po harness tesseract apply --session <id>
   --expect-hash <sha256>, the hash the stage printed. gh run list, run
   view, and pr list, view, checks, diff, and status run in the broker with
   the operator's keyring, and so does pr create from the Session's own
