@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -164,7 +165,7 @@ func (b *Broker) runAgent(s *Session, dir string, args []string, stdin io.Reader
 		fmt.Fprintln(stderr, "c3po: credentials:", err)
 		return 1
 	}
-	argv := append(append([]string{bin}, withPrompt(s.profile.PromptArgs, agentPrompt)...), args...)
+	argv := append(append([]string{bin}, withPrompt(s.profile.PromptArgs, agentPrompt)...), headless(s.profile.Name, args)...)
 	cmd, err := b.confined(s, dir, env, argv)
 	if err != nil {
 		fmt.Fprintln(stderr, "c3po:", err)
@@ -172,6 +173,82 @@ func (b *Broker) runAgent(s *Session, dir string, args []string, stdin io.Reader
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	return runForeground(cmd, stderr)
+}
+
+// headlessTools are what a headless Claude may run with nobody to approve
+// a prompt: Bash, so c3po ast, c3po harness, and aws reach the broker, and
+// the read tools. The sandbox and the broker decide what each may do.
+var headlessTools = []string{"Bash", "Read", "Glob", "Grep"}
+
+// headless is args for agent, prepared when agent is claude and args
+// before any "--" include -p or --print: without --dangerously-skip-permissions
+// or --permission-mode bypassPermissions, which Claude refuses as uid 0 and
+// which the harness does not need, and with each of headlessTools the
+// arguments do not already allow added as one --allowedTools=<tools>. The
+// = form ends the list there, so it never takes the prompt. Every other
+// argument stays, and any other start is args unchanged.
+func headless(agent string, args []string) []string {
+	end := slices.Index(args, "--")
+	if end < 0 {
+		end = len(args)
+	}
+	opts := args[:end]
+	if agent != "claude" || !slices.Contains(opts, "-p") && !slices.Contains(opts, "--print") {
+		return args
+	}
+	out := make([]string, 0, len(args)+1)
+	allowed := map[string]bool{}
+	listing := false
+	for i := 0; i < len(opts); i++ {
+		a := opts[i]
+		if listing && !isFlag(a) {
+			allowTools(allowed, a)
+			out = append(out, a)
+			continue
+		}
+		listing = false
+		name, value, inline := strings.Cut(a, "=")
+		switch {
+		case a == "--dangerously-skip-permissions" || a == "--permission-mode=bypassPermissions":
+			continue
+		case a == "--permission-mode" && i+1 < len(opts):
+			i++
+			if opts[i] != "bypassPermissions" {
+				out = append(out, a, opts[i])
+			}
+			continue
+		case name == "--allowedTools" || name == "--allowed-tools":
+			if inline {
+				allowTools(allowed, value)
+			} else {
+				listing = true
+			}
+		}
+		out = append(out, a)
+	}
+	var missing []string
+	for _, tool := range headlessTools {
+		if !allowed[tool] {
+			missing = append(missing, tool)
+		}
+	}
+	if len(missing) > 0 {
+		out = append(out, "--allowedTools="+strings.Join(missing, ","))
+	}
+	return append(out, args[end:]...)
+}
+
+// isFlag is how Claude's option parser tells a flag from a value.
+func isFlag(a string) bool {
+	return len(a) > 1 && a[0] == '-'
+}
+
+// allowTools marks each tool a comma- or space-separated --allowedTools
+// value names whole. Bash(git *) allows only that rule, not Bash.
+func allowTools(allowed map[string]bool, value string) {
+	for _, tool := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ' ' }) {
+		allowed[tool] = true
+	}
 }
 
 // runForeground runs cmd and returns its exit status. An interrupt goes to
@@ -295,7 +372,11 @@ start an agent inside the harness
   the agent runs confined in this process, in a Session with no peer, and
   no tmux session is made, so it ends when its terminal closes.
 
-  The arguments go to the agent unchanged. Each confined launch opens a Session with
+  The arguments go to the agent unchanged, but for a headless Claude: when
+  they include -p or --print, the launcher drops --dangerously-skip-permissions
+  and --permission-mode bypassPermissions and allows Bash, Read, Glob, and
+  Grep with --allowedTools, so c3po ast, c3po harness, and aws run with
+  nobody to approve them. Each confined launch opens a Session with
   its own git worktree, scratch directory, and build directory, and starts
   the broker, the only writer of that worktree. The agent runs under
   Landlock: the worktree is read-only, secrets and escape sockets are
