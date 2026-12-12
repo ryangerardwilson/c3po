@@ -112,13 +112,13 @@ var strippedEnv = []string{
 	"WAYLAND_DISPLAY", "DISPLAY", "TMUX", "DOCKER_HOST", "GPG_AGENT_INFO",
 }
 
-// agentEnv is base without escape sockets, the token, or any agent's
-// credentials, plus the Session's variables and this agent's credentials.
+// agentEnv is base without escape sockets, the token, an AWS credential,
+// or any agent's credentials, plus the Session's variables and this agent's credentials.
 // Temporary files and caches go to the scratch and build directories, and
 // the Session's shims come first on PATH.
 func (s *Session) agentEnv(base, strip, creds []string) []string {
 	drop := map[string]bool{}
-	for _, list := range [][]string{strippedEnv, tokenVars, strip} {
+	for _, list := range [][]string{strippedEnv, tokenVars, awsCredentialEnv, strip} {
 		for _, name := range list {
 			drop[name] = true
 		}

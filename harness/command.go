@@ -196,6 +196,22 @@ the launcher's broker, from inside a Session, and its setup outside
     and the operator runs them outside. A read is verified, and the Step
     holds the command, never the secret. Any other nebula subcommand, and
     nebula crypt outside a Session, execs the real nebula
+  c3po harness aws <args...>
+    what the aws shim in a Session runs. Inside a Session the broker runs
+    the real aws outside the sandbox with the operator's environment and
+    home, so it reads the operator's ~/.aws profiles, and returns its
+    output and exit status; ~/.aws stays hidden from the Session, and the
+    Session passes --profile. aws writes only the Session's scratch, build,
+    and worktree and its own ~/.aws caches. Reads: help, sts, configure
+    list-profiles, get, list, describe, and head operations, and s3 ls,
+    and s3 cp and sync from a bucket to a local path inside the Session.
+    login, logout, configure, sso, an operation or flag starting with
+    create, delete, put, update, modify, terminate, stop, start, upload,
+    deploy, invoke, or run, s3 mb, rb, rm, and mv, ssm start-session and
+    send-command, a credential-issuing operation, --endpoint-url, --debug,
+    an upload, and any other local path are refused; the operator runs aws
+    login in their own terminal. A read is verified. Outside a Session
+    this execs the real aws
   c3po harness launcher
     ask the broker to stage this Session's worktree file
     .config/hypr/launch-chromium-devtools.sh, or [launcher] path in the
@@ -321,7 +337,7 @@ the launcher's broker, from inside a Session, and its setup outside
 each executed Step names its lever: verified when the broker checked the
 outcome (a merge whose checks passed on the merged result, a gh pr merge
 re-read as MERGED) or ran a fixed read-only command (a gh read or run
-watch, tesseract list desktop, a nebula crypt read); reversible for a
+watch, tesseract list desktop, a nebula crypt read, an aws read); reversible for a
 content-bearing change it did not judge (a commit on the Session's branch,
 a stage, an apply that kept a backup, gh pr create, a merge reversed after
 a failed check). After a launcher, tesseract, or gh stage the broker copies
@@ -378,6 +394,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return ghCommand(args[1:], stdout, stderr)
 	case "nebula":
 		return nebulaCommand(args[1:], stdout, stderr)
+	case "aws":
+		return awsCommand(args[1:], stdout, stderr)
 	case "launcher":
 		return launcherCommand(args[1:], stdout, stderr)
 	}

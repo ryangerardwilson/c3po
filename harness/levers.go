@@ -25,6 +25,7 @@ var opLevers = map[string]string{
 	"tesseract": "verified for list desktop, reversible for a stage",
 	"gh":        "verified for a read and a merge re-read as MERGED, reversible for pr create and a stage",
 	"crypt":     "verified: a nebula crypt read run outside the sandbox; a write is refused",
+	"aws":       "verified: an aws read run outside the sandbox against the operator's profiles; a login, a change, or a local path outside the Session is refused",
 	"launcher":  "reversible: a stage, applied by the operator with a backup",
 	"send":      "verified for a report and an ask, reversible for a task, whose child works on its own branch until merged",
 	"inbox":     "verified: a read",

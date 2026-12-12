@@ -129,6 +129,9 @@ func (b *Broker) open(o openSpec) (*Session, error) {
 	if err := writeShim(s.bin(), "nebula", b.Self, "harness nebula"); err != nil {
 		return nil, err
 	}
+	if err := writeShim(s.bin(), "aws", b.Self, "harness aws"); err != nil {
+		return nil, err
+	}
 	for _, name := range shimNames {
 		if err := writeShim(s.bin(), name, b.Self, name); err != nil {
 			return nil, err
