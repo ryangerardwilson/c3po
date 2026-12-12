@@ -81,7 +81,7 @@ c3po grok [args...]
 
 - In a managed work session, the agent runs confined in its own Session, as the pane's peer.
 - In a tmux session that is not managed, c3po first runs `tesseract manage session <name>` for it. A name tesseract refuses stops the start, and nothing is renamed.
-- Outside tmux, tesseract makes a detached managed work session named from the repository (never `root`) and the agent starts there, confined. From a terminal you become that session's tmux client; otherwise the session stays detached.
+- Outside tmux, from a terminal or a pipe, the agent runs confined in that process, in a Session with no peer. No tmux session is made, so Super+T gains no tile and the agent ends when the terminal closes. `c3po harness whoami` says it has no peer.
 - In the `root` session, the agent is the operator's own. It is not confined: it has your files, network, clipboard, credentials, and Wayland, and the harness guarantees nothing about what it does. c3po still records it as a Session on the pane's root peer, and `c3po harness whoami` and `inbox` work. It is not a jfdi request and waits for no release. An agent it starts in that pane is root again.
 
 Inside a confined Session, the same names open a child Session.

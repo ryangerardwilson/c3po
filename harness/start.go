@@ -15,9 +15,10 @@ import (
 // account when its variable is unset, then asks tesseract, which reads
 // tmux, where this pane is. In the root session it runs the agent
 // unconfined and recorded. Inside a Session it asks the broker for a
-// child. Outside tmux it makes a detached managed work session and runs
-// the agent there. In a session that is not managed it has tesseract
-// manage it first. Then the agent starts confined, as Launch starts it.
+// child. In a session that is not managed it has tesseract manage it
+// first. Then the agent starts confined, as Launch starts it. Outside tmux,
+// a terminal or a pipe, it starts confined in this process with no peer
+// and makes no tmux session, so the agent ends with its terminal.
 func (l Launcher) Start(agent string, args []string) int {
 	b := l.Broker
 	b.Env = withAccount(agent, b.Env)
@@ -38,7 +39,7 @@ func (l Launcher) Start(agent string, args []string) int {
 	}
 	switch {
 	case pane == "":
-		return l.startSession(agent, args)
+		// Outside tmux this process runs the agent, with no peer.
 	case where != nil:
 		fmt.Fprintf(l.Stderr, "c3po: pane %s: %s; %s starts confined without knowing its managed session\n", pane, where, agent)
 	case place.Kind == "":
@@ -59,42 +60,6 @@ func tmuxPane() string {
 		return ""
 	}
 	return os.Getenv("TMUX_PANE")
-}
-
-// startSession runs the agent outside tmux: tesseract makes a detached
-// managed work session named from the repository and runs c3po <agent>
-// there, which then starts it confined. When the operator typed it at a
-// terminal, this process becomes that session's tmux client.
-func (l Launcher) startSession(agent string, args []string) int {
-	b := l.Broker
-	repo, err := repoRoot(l.Dir)
-	if err != nil {
-		fmt.Fprintln(l.Stderr, "c3po:", err)
-		return 1
-	}
-	env := []string{"PATH=" + envValue(b.Env, "PATH")}
-	for _, name := range []string{accountVars[agent], accountPin(agent)} {
-		if v, ok := lookupEnv(b.Env, name); ok {
-			env = append(env, name+"="+v)
-		}
-	}
-	argv := append([]string{b.Self, agent}, args...)
-	name, err := b.desk().StartSession(repo, env, argv, l.Attach)
-	if err != nil {
-		fmt.Fprintf(l.Stderr, "c3po: %s is not in tmux, and no managed session could be made for it: %s\n", agent, err)
-		return 1
-	}
-	fmt.Fprintf(l.Stderr, "c3po: %s runs in the detached managed session %s; tesseract attach session %s\n", agent, name, name)
-	return 0
-}
-
-func lookupEnv(env []string, name string) (string, bool) {
-	for _, kv := range env {
-		if k, v, ok := strings.Cut(kv, "="); ok && k == name {
-			return v, true
-		}
-	}
-	return "", false
 }
 
 // descends reports whether this process is pid or runs under it.

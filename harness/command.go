@@ -18,7 +18,6 @@ import (
 	"github.com/ryangerardwilson/c3po/harness/internal/landlock"
 	"github.com/ryangerardwilson/c3po/harness/internal/seal"
 	"github.com/ryangerardwilson/c3po/internal/brokerwire"
-	"golang.org/x/term"
 )
 
 // NewBroker is the broker for this machine: the running c3po binary, the
@@ -62,7 +61,7 @@ func Agent(name string) func([]string, io.Writer, io.Writer) int {
 			fmt.Fprintln(stderr, "c3po:", err)
 			return 1
 		}
-		l := Launcher{Broker: b, Dir: dir, Stdin: os.Stdin, Stdout: stdout, Stderr: stderr, Attach: term.IsTerminal(int(os.Stdout.Fd()))}
+		l := Launcher{Broker: b, Dir: dir, Stdin: os.Stdin, Stdout: stdout, Stderr: stderr}
 		return l.Start(name, args)
 	}
 }
@@ -79,7 +78,7 @@ the launcher's broker, from inside a Session, and its setup outside
     default, which leads the operator's PATH: each sets CLAUDE_CONFIG_DIR,
     CODEX_HOME, or GROK_HOME from omarchy-agent-account-home when it is
     unset, as Omarchy's own does, and then runs c3po claude, codex, or
-    grok, so a bare name starts a managed session. install.sh runs it.
+    grok, so a bare name starts the harness launcher. install.sh runs it.
     omarchy-agent-account-dispatch writes Omarchy's back, and the next
     install writes these again (outside every Session)
   c3po harness spawn <agent> [--writable <path>]... [--lease <kind>:<name>]... [-- args...]

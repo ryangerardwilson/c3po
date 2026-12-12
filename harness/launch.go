@@ -24,9 +24,6 @@ type Launcher struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
-	// Attach is true when the operator typed the command at a terminal:
-	// outside tmux, this process becomes the new session's tmux client.
-	Attach bool
 }
 
 // allowKernelGaps is the operator's flag to start agents on a kernel whose
@@ -294,10 +291,9 @@ start an agent inside the harness
   guarantees nothing about what it does. It files no jfdi and waits for no
   release. Anywhere else the agent is confined: in a tmux session that is
   not managed, tesseract manage session makes it managed first, and a name
-  it refuses stops the launch; outside tmux, tesseract start session makes
-  a detached managed work session named from the repository (never root)
-  and runs the agent there, and when stdout is a terminal this process
-  becomes its tmux client.
+  it refuses stops the launch; outside tmux, from a terminal or a pipe,
+  the agent runs confined in this process, in a Session with no peer, and
+  no tmux session is made, so it ends when its terminal closes.
 
   The arguments go to the agent unchanged. Each confined launch opens a Session with
   its own git worktree, scratch directory, and build directory, and starts

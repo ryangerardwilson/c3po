@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -229,40 +230,58 @@ func TestARootPaneThisProcessIsNotInIsRefused(t *testing.T) {
 	}
 }
 
-// Outside tmux a bare name has tesseract make a detached managed session
-// named from the repository and runs c3po claude there with the account
-// and PATH; it attaches when the operator typed it at a terminal. No
-// Session opens in this process.
-func TestABareNameOutsideTmuxStartsAManagedSession(t *testing.T) {
+// Outside tmux a bare name runs the agent confined in this process, in a
+// Session with no peer. tesseract is asked for no session, so nothing is
+// started or managed and no session name is left behind.
+func TestABareNameOutsideTmuxRunsInThisProcess(t *testing.T) {
+	needLandlock(t)
 	w := newWorld(t)
-	accountHome = func(agent string, _ []string) (string, bool) { return "/accounts/" + agent, true }
-	sub := filepath.Join(w.repo, "sub")
-	writeFile(t, filepath.Join(sub, "c.txt"), "c\n")
-	out, errs, code := w.start(sub, "--resume", "s1")
-	if code != 0 || out != "" || !strings.Contains(errs, "detached managed session "+filepath.Base(w.repo)) {
+	out, errs, code := w.start(w.repo, "-c", "echo x > a.txt || echo denied; cat b.txt")
+	if code != 0 || out != "denied\nb\n" {
 		t.Fatalf("exit %d: %q %s", code, out, errs)
 	}
-	if len(w.desk.starts) != 1 {
-		t.Fatalf("starts %+v", w.desk.starts)
+	if strings.Contains(errs, "detached managed session") || !strings.Contains(errs, "no peer: it started outside tmux") {
+		t.Fatalf("stderr %s", errs)
 	}
-	c := w.desk.starts[0]
-	if c.dir != w.repo || c.attach || !slices.Equal(c.argv, []string{w.broker.Self, "claude", "--resume", "s1"}) {
-		t.Fatalf("start %+v", c)
+	w.noSessionMade()
+	if n, _ := countWhere("harness_session", "peer_id IS NULL AND ended_at IS NOT NULL"); n != 1 {
+		t.Fatal("the agent did not run in its own peerless Session")
 	}
-	if !slices.Contains(c.env, "CLAUDE_CONFIG_DIR=/accounts/claude") || !slices.Contains(c.env, "OMARCHY_AGENT_CLAUDE_HOME=/accounts/claude") ||
-		!slices.Contains(c.env, "PATH="+os.Getenv("PATH")) {
-		t.Fatalf("env %q", c.env)
+	if readFile(t, filepath.Join(w.repo, "a.txt")) != "one\n" {
+		t.Fatal("the confined agent wrote the repo")
 	}
-	if n, _ := countWhere("harness_session", "1 = 1"); n != 0 {
-		t.Fatal("a Session opened outside the managed session")
+}
+
+// A pipe outside tmux, as a service runs codex, gets the agent's stdout in
+// this process, and no session is made for it.
+func TestAPipeOutsideTmuxRunsInThisProcess(t *testing.T) {
+	needLandlock(t)
+	w := newWorld(t)
+	w.broker.Config.Agents["codex"] = agentConfig{Binary: "/bin/sh"}
+	r, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
 	}
-	var o, e bytes.Buffer
-	l := Launcher{Broker: w.broker, Dir: w.repo, Stdout: &o, Stderr: &e, Attach: true}
-	if code := l.Start("claude", nil); code != 0 || len(w.desk.starts) != 2 || !w.desk.starts[1].attach {
-		t.Fatalf("attach %d %+v %s", code, w.desk.starts, e.String())
+	defer r.Close()
+	var errb bytes.Buffer
+	l := Launcher{Broker: w.broker, Dir: w.repo, Stdin: strings.NewReader(""), Stdout: pw, Stderr: &errb}
+	code := l.Start("codex", []string{"-c", `echo '{"dms":[]}'`})
+	pw.Close()
+	got, _ := io.ReadAll(r)
+	if code != 0 || string(got) != "{\"dms\":[]}\n" {
+		t.Fatalf("exit %d: %q %s", code, got, errb.String())
 	}
-	if code := (Launcher{Broker: w.broker, Dir: t.TempDir(), Stdout: &o, Stderr: &e}).Start("claude", nil); code != 1 || len(w.desk.starts) != 2 {
-		t.Fatal("a directory outside git made a session")
+	w.noSessionMade()
+}
+
+// noSessionMade fails when the start asked tesseract to make or manage a
+// session.
+func (w *world) noSessionMade() {
+	w.t.Helper()
+	w.desk.mu.Lock()
+	defer w.desk.mu.Unlock()
+	if len(w.desk.starts) != 0 || len(w.desk.managed) != 0 {
+		w.t.Fatalf("a session was made: starts %+v, managed %q", w.desk.starts, w.desk.managed)
 	}
 }
 
