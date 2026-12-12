@@ -115,6 +115,16 @@ the launcher's broker, from inside a Session, and its setup outside
     or not an ancestor of the task's branch. It does not rebase or force,
     and the task branch stays. The sandbox still cannot write that
     checkout's .git (inside a Session)
+  c3po harness apply --session <id> <diff>
+    apply a diff, or a c3po ast apply manifest, that a task this Session
+    requested left in its scratch: the broker runs c3po ast apply on it in
+    that task's worktree and nowhere else, for a task whose agent is gone.
+    It refuses, writing nothing, a task this Session did not request, a
+    read-only task, a repo whose writer lease a Session holds, a diff that
+    is not a regular file in the task's scratch, and a diff that names a
+    path outside the task's worktree or its .git. It holds the writer lease
+    only for the apply and does not commit, push, or land. The sandbox
+    still cannot write that worktree (inside a Session)
   c3po harness fetch [--session <id>] <remote> <branch>
   c3po harness rebase [--session <id>] <upstream>
   c3po harness push [--session <id>] <remote> <branch>
@@ -364,6 +374,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "spawn", "task", "merge", "land", "lease", "release", "inbox", "read", "watch", "whoami", "links", "tasks":
 		return toBroker(args[0], args[1:], stdout, stderr)
+	case "apply":
+		return toBroker(taskApplyOp, args[1:], stdout, stderr)
 	case "send", "reply":
 		return bodyCommand(args[0], args[1:], stdout, stderr)
 	case "link":

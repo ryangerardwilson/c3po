@@ -99,6 +99,8 @@ func (b *Broker) handler(s *Session) brokerwire.Handler {
 			return b.commit(s, req, stdout, stderr)
 		case "land":
 			return b.land(s, req, stdout, stderr)
+		case "taskapply":
+			return b.taskApply(s, req, stdout, stderr)
 		case "fetch", "rebase", "push":
 			return b.publish(s, req, stdout, stderr)
 		case "lease":
@@ -193,7 +195,9 @@ func gitPointer(worktree, path string) bool {
 }
 
 // otherRepoHint names the way to change path when it sits in a git
-// repository other than the Session's: a task Session on that repo.
+// repository other than the Session's: c3po harness apply when it is the
+// worktree of a task this Session requested, and otherwise a task Session
+// on that repo.
 func otherRepoHint(s *Session, path string) string {
 	dir := path
 	for {
@@ -209,6 +213,9 @@ func otherRepoHint(s *Session, path string) string {
 	root, err := git(dir, "rev-parse", "--show-toplevel")
 	if err != nil || root == "" || (within(s.Repo, root) && within(root, s.Repo)) {
 		return ""
+	}
+	if task := requestedTask(s, root); task != "" {
+		return fmt.Sprintf("; %s is the worktree of task session %s, which this Session requested: to apply a diff the task left in its scratch, run `c3po harness apply --session %s <diff>`", root, task, task)
 	}
 	return fmt.Sprintf("; to change %s, run `c3po harness task --repo %s <agent>`", root, root)
 }

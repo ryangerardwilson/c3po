@@ -101,6 +101,7 @@ These are what an agent runs. Each is a request to the broker.
 | `c3po harness task --repo <path> [--read-only] <agent>` | Open a Session on another repository listed under `[[task]]` |
 | `c3po harness merge <child-session>` | Merge a closed child and run the checks; a failed check reverses the merge |
 | `c3po harness commit [-m <message>]` | Commit the Session's worktree on its branch, hooks off |
+| `c3po harness apply --session <id> <diff>` | Apply a diff that a task this Session requested left in its scratch, in that task's worktree only, while no Session holds the repo's writer lease; nothing is committed |
 | `c3po harness land --session <id>` | Fast-forward the `[[task]]` checkout to a task branch this Session requested; when the checkout is dirty, detached, or diverged, fast-forward the branch the task was cut from with `--base` instead, leave the checkout's HEAD alone, and fast-forward push that branch to its upstream |
 | `c3po harness fetch`, `rebase`, `push` | Publish the Session's branch; push is fast-forward only |
 | `c3po harness lease <kind> <name>`, `release` | Take or give back a port range, database, tunnel, or job |

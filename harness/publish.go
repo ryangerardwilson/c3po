@@ -162,7 +162,9 @@ type usageErr struct{ error }
 // publishSteps records a publish command's Step on its target and on a
 // different calling Session.
 type publishSteps struct {
-	op     string
+	op string
+	// name is the command a refusal names, when it is not op.
+	name   string
 	caller *Session
 	target string // "" when no Session has the id
 }
@@ -191,7 +193,7 @@ func (p publishSteps) refuse(stderr io.Writer, detail, guard, why string) {
 			fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
 		}
 	}
-	fmt.Fprintf(stderr, "c3po: %s refused: %s\n", p.op, why)
+	fmt.Fprintf(stderr, "c3po: %s refused: %s\n", or(p.name, p.op), why)
 }
 
 func (p publishSteps) executed(stderr io.Writer, detail, branch string) {

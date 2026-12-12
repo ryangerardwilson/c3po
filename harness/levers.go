@@ -17,6 +17,7 @@ var opLevers = map[string]string{
 	"merge":     "verified when the checks pass on the merged result, reversible when one fails and the merge is reversed",
 	"commit":    "reversible: the commit sits on the Session's branch",
 	"land":      "reversible: it fast-forwards a clean [[task]] checkout, or the branch the task was cut from, to a task branch, and pushes only a fast-forward; the reflog holds the commit it left",
+	"taskapply": "reversible: the broker applies a diff from a task's scratch in that task's worktree, on its branch, and does not judge the content",
 	"fetch":     "verified: it only updates refs/remotes/<remote>/<branch>",
 	"rebase":    "reversible: it replays only the target Session's own branch in its worktree",
 	"push":      "reversible: it sends HEAD to the named branch without a force and refuses a non-fast-forward",
