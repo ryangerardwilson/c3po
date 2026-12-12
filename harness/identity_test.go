@@ -164,7 +164,7 @@ func TestTheLauncherPrintsWhoAndGivesThePrompt(t *testing.T) {
 	if !strings.Contains(errb.String(), ", peer "+peer+" at r2d2 1\n") || !strings.HasPrefix(errb.String(), "session ") {
 		t.Fatalf("the launcher did not print the identity line: %s", errb.String())
 	}
-	if want := "[--append-system-prompt]\n[" + agentPrompt + "]\n[--model]\n[x]\n"; out.String() != want {
+	if want := "[--append-system-prompt]\n[" + agentPrompt + "]\n[--model]\n[x]\n[--permission-mode]\n[default]\n"; out.String() != want {
 		t.Fatalf("agent argv %q, want %q", out.String(), want)
 	}
 	for _, fact := range []string{"reaches only your own subagents", "c3po harness send <session> <position> report|task|ask",

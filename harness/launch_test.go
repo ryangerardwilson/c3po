@@ -100,37 +100,48 @@ func TestTheLaunchHonoursAllowKernelGaps(t *testing.T) {
 	var out, errb bytes.Buffer
 	l := Launcher{Broker: w.broker, Dir: w.repo, Stdout: &out, Stderr: &errb}
 	code := l.Launch("claude", []string{"-c", "echo \"args=$*\"", "sh", "--allow-kernel-gaps"})
-	if code != 0 || !strings.Contains(out.String(), "args=\n") || strings.Contains(out.String(), "allow-kernel-gaps") || !w.broker.AllowKernelGaps {
+	if code != 0 || !strings.Contains(out.String(), "args=--permission-mode default\n") || strings.Contains(out.String(), "allow-kernel-gaps") || !w.broker.AllowKernelGaps {
 		t.Fatalf("launch %d: %q %q", code, out.String(), errb.String())
 	}
 }
 
-// A headless Claude start loses the permission bypass and gets Bash, Read,
-// Glob, and Grep; what the requester already allowed is kept, Edit and
-// Write stay as given, and an interactive Claude, Codex, and Grok keep
-// their arguments.
-func TestAHeadlessClaudeGetsItsTools(t *testing.T) {
+// A confined Claude start loses the permission bypass. With no mode of its
+// own, an interactive start gets default and a headless one dontAsk, and a
+// headless one gets Bash, Read, Glob, and Grep; what the requester already
+// allowed and a mode it chose are kept, Edit and Write stay as given, and
+// Codex and Grok keep their arguments.
+func TestAConfinedClaudeLosesTheBypass(t *testing.T) {
 	all := "--allowedTools=Bash,Read,Glob,Grep"
+	dontAsk := []string{"--permission-mode", "dontAsk"}
+	headless := func(args ...string) []string { return append(append(args, all), dontAsk...) }
 	for _, c := range []struct {
 		agent string
 		args  []string
 		want  []string
 	}{
-		{"claude", []string{"-p", "map it", "--dangerously-skip-permissions", "--permission-mode", "bypassPermissions"}, []string{"-p", "map it", all}},
-		{"claude", []string{"--print", "--permission-mode=bypassPermissions", "go"}, []string{"--print", "go", all}},
+		{"claude", []string{"-p", "map it", "--dangerously-skip-permissions", "--permission-mode", "bypassPermissions"}, headless("-p", "map it")},
+		{"claude", []string{"--print", "--permission-mode=bypassPermissions", "go"}, headless("--print", "go")},
 		{"claude", []string{"-p", "--permission-mode", "acceptEdits", "go"}, []string{"-p", "--permission-mode", "acceptEdits", "go", all}},
-		{"claude", []string{"-p", "--allowedTools", "Bash,Edit", "Write", "--model", "x"}, []string{"-p", "--allowedTools", "Bash,Edit", "Write", "--model", "x", "--allowedTools=Read,Glob,Grep"}},
-		{"claude", []string{"-p", "--allowed-tools=Bash Read,Glob", "Grep"}, []string{"-p", "--allowed-tools=Bash Read,Glob", "Grep", "--allowedTools=Grep"}},
-		{"claude", []string{"-p", "--allowedTools", "Bash,Read,Glob,Grep", "go"}, []string{"-p", "--allowedTools", "Bash,Read,Glob,Grep", "go"}},
-		{"claude", []string{"-p", "--allowedTools", "Bash(git *)", "go"}, []string{"-p", "--allowedTools", "Bash(git *)", "go", all}},
-		{"claude", []string{"-p", "go", "--", "--dangerously-skip-permissions"}, []string{"-p", "go", all, "--", "--dangerously-skip-permissions"}},
-		{"claude", []string{"--dangerously-skip-permissions", "--model", "x"}, []string{"--dangerously-skip-permissions", "--model", "x"}},
-		{"claude", []string{"--", "-p"}, []string{"--", "-p"}},
+		{"claude", []string{"-p", "--permission-mode=plan", "go"}, []string{"-p", "--permission-mode=plan", "go", all}},
+		{"claude", []string{"-p", "--allowedTools", "Bash,Edit", "Write", "--model", "x"}, append([]string{"-p", "--allowedTools", "Bash,Edit", "Write", "--model", "x", "--allowedTools=Read,Glob,Grep"}, dontAsk...)},
+		{"claude", []string{"-p", "--allowed-tools=Bash Read,Glob", "Grep"}, append([]string{"-p", "--allowed-tools=Bash Read,Glob", "Grep", "--allowedTools=Grep"}, dontAsk...)},
+		{"claude", []string{"-p", "--allowedTools", "Bash,Read,Glob,Grep", "go"}, append([]string{"-p", "--allowedTools", "Bash,Read,Glob,Grep", "go"}, dontAsk...)},
+		{"claude", []string{"-p", "--allowedTools", "Bash(git *)", "go"}, headless("-p", "--allowedTools", "Bash(git *)", "go")},
+		{"claude", []string{"-p", "go", "--", "--dangerously-skip-permissions"}, append(headless("-p", "go"), "--", "--dangerously-skip-permissions")},
+		{"claude", nil, []string{"--permission-mode", "default"}},
+		{"claude", []string{"--dangerously-skip-permissions", "--model", "x"}, []string{"--model", "x", "--permission-mode", "default"}},
+		{"claude", []string{"--permission-mode", "bypassPermissions", "fix it"}, []string{"fix it", "--permission-mode", "default"}},
+		{"claude", []string{"--permission-mode", "acceptEdits"}, []string{"--permission-mode", "acceptEdits"}},
+		{"claude", []string{"--permission-mode=default", "--resume"}, []string{"--permission-mode=default", "--resume"}},
+		{"claude", []string{"--model", "x", "--permission-mode"}, []string{"--model", "x", "--permission-mode", "default"}},
+		{"claude", []string{"--", "-p"}, []string{"--permission-mode", "default", "--", "-p"}},
 		{"codex", []string{"exec", "-p", "--dangerously-skip-permissions"}, []string{"exec", "-p", "--dangerously-skip-permissions"}},
+		{"codex", nil, nil},
 		{"grok", []string{"-p", "go", "--permission-mode", "bypassPermissions"}, []string{"-p", "go", "--permission-mode", "bypassPermissions"}},
+		{"grok", []string{"--dangerously-skip-permissions"}, []string{"--dangerously-skip-permissions"}},
 	} {
-		if got := headless(c.agent, c.args); !slices.Equal(got, c.want) {
-			t.Errorf("headless(%s, %q) = %q, want %q", c.agent, c.args, got, c.want)
+		if got := confinedArgs(c.agent, c.args); !slices.Equal(got, c.want) {
+			t.Errorf("confinedArgs(%s, %q) = %q, want %q", c.agent, c.args, got, c.want)
 		}
 	}
 }
@@ -175,12 +186,12 @@ func TestAHeadlessClaudeTaskRunsWithoutTheBypass(t *testing.T) {
 		t.Fatalf("exit %d: %s %s", code, out.String(), errb.String())
 	}
 	got := out.String()
-	for _, arg := range []string{"[--dangerously-skip-permissions]", "[--permission-mode]", "[bypassPermissions]"} {
+	for _, arg := range []string{"[--dangerously-skip-permissions]", "[bypassPermissions]"} {
 		if strings.Contains(got, arg) {
 			t.Fatalf("claude got %s: %s", arg, got)
 		}
 	}
-	if !strings.Contains(got, "]\n[-p]\n[map the export]\n[--allowedTools]\n[Edit]\n[--allowedTools=Bash,Read,Glob,Grep]\n") {
+	if !strings.Contains(got, "]\n[-p]\n[map the export]\n[--allowedTools]\n[Edit]\n[--allowedTools=Bash,Read,Glob,Grep]\n[--permission-mode]\n[dontAsk]\n") {
 		t.Fatalf("claude argv: %s", got)
 	}
 	s := taskSessions(t, requester)[0]
@@ -199,9 +210,11 @@ func TestAHeadlessClaudeTaskRunsWithoutTheBypass(t *testing.T) {
 	}
 }
 
-// An interactive Claude keeps the arguments it was given, the bypass flag
-// included: the operator is there to answer its prompts.
-func TestAnInteractiveClaudeKeepsItsArguments(t *testing.T) {
+// A bare claude starts in default mode, not in the bypassPermissions the
+// operator's settings name, and the bypass flags are dropped from an
+// interactive start too. A mode the operator chose is kept with nothing
+// added, interactive or headless.
+func TestAnInteractiveClaudeStartsInDefaultMode(t *testing.T) {
 	needLandlock(t)
 	w := newWorld(t)
 	script := filepath.Join(t.TempDir(), "claude")
@@ -210,19 +223,30 @@ func TestAnInteractiveClaudeKeepsItsArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.broker.Config.Agents["claude"] = agentConfig{Binary: script}
-	var out, errb bytes.Buffer
-	l := Launcher{Broker: w.broker, Dir: w.repo, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb}
-	if code := l.Launch("claude", []string{"--permission-mode", "bypassPermissions", "--model", "x"}); code != 0 {
-		t.Fatalf("launch: %s", errb.String())
-	}
-	if want := "[--append-system-prompt]\n[" + agentPrompt + "]\n[--permission-mode]\n[bypassPermissions]\n[--model]\n[x]\n"; out.String() != want {
-		t.Fatalf("agent argv %q, want %q", out.String(), want)
+	prompt := "[--append-system-prompt]\n[" + agentPrompt + "]\n"
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "[--permission-mode]\n[default]\n"},
+		{[]string{"--dangerously-skip-permissions", "--permission-mode", "bypassPermissions", "--model", "x"}, "[--model]\n[x]\n[--permission-mode]\n[default]\n"},
+		{[]string{"--permission-mode", "acceptEdits"}, "[--permission-mode]\n[acceptEdits]\n"},
+		{[]string{"-p", "go", "--permission-mode", "acceptEdits"}, "[-p]\n[go]\n[--permission-mode]\n[acceptEdits]\n[--allowedTools=Bash,Read,Glob,Grep]\n"},
+	} {
+		var out, errb bytes.Buffer
+		l := Launcher{Broker: w.broker, Dir: w.repo, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb}
+		if code := l.Launch("claude", c.args); code != 0 {
+			t.Fatalf("launch %q: %s", c.args, errb.String())
+		}
+		if out.String() != prompt+c.want {
+			t.Fatalf("agent argv for %q: %q, want %q", c.args, out.String(), prompt+c.want)
+		}
 	}
 }
 
-func TestPromptNamesTheHeadlessRule(t *testing.T) {
-	for _, fact := range []string{"A headless Claude task does not pass `--dangerously-skip-permissions` or `--permission-mode bypassPermissions`",
-		"the harness allows Bash so `c3po ast`, `c3po harness`, and `aws` run", "the sandbox and the broker decide what those commands may do",
+func TestPromptNamesTheConfinedClaudeRule(t *testing.T) {
+	for _, fact := range []string{"Claude inside the harness does not run in `bypassPermissions`: the process is uid 0, and the harness is the gate",
+		"A bare `claude` starts in `default` mode", "For a headless Claude task the harness allows Bash so `c3po ast`, `c3po harness`, and `aws` run", "the sandbox and the broker decide what those commands may do",
 		"A task does not read another session's scratch", "`aws s3 sync` into its own scratch", "`aws configure list-profiles`"} {
 		if !strings.Contains(agentPrompt, fact) {
 			t.Errorf("the prompt does not say %q", fact)

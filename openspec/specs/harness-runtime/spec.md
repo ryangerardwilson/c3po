@@ -372,50 +372,6 @@ The Session's Landlock policy SHALL be unchanged: `~/.aws` SHALL stay hidden fro
 - **WHEN** any harnessed agent starts
 - **THEN** its prompt SHALL say that the agent reads AWS with `aws`, that the broker runs it against the operator's profiles, that the agent does not read `~/.aws`, and that the operator runs `aws login` in their own terminal
 
-### Requirement: A headless Claude start runs without a person
-
-When the broker starts the claude agent, as a launch, a child, a task, or an assignment runner, and its arguments before any `--` include `-p` or `--print`, the broker SHALL prepare those arguments before it confines the agent:
-
-- It SHALL remove `--dangerously-skip-permissions`.
-- It SHALL remove `--permission-mode bypassPermissions`, both the flag and the `bypassPermissions` value that belongs to it, and `--permission-mode=bypassPermissions`. Another permission mode SHALL stay.
-- For each of Bash, Read, Glob, and Grep that the arguments do not already allow through `--allowedTools` or `--allowed-tools`, it SHALL add it, as one `--allowedTools=<tools>` argument before any `--`. A tool with a rule, such as `Bash(git *)`, SHALL NOT count as allowing the whole tool. Edit, Write, and every other argument SHALL stay as the requester passed them.
-
-The broker SHALL NOT set `CLAUDE_CONFIG_DIR` to a settings file for this, and SHALL NOT write a settings file that contains `bypassPermissions`. The user namespace, the read-only mounts, the capability drop, and the Landlock policy SHALL be unchanged, and the agent SHALL stay uid 0 inside its namespace, so the worktree stays read-only and a repo edit goes through `c3po ast`.
-
-A claude start whose arguments do not include `-p` or `--print` before any `--` SHALL get its arguments unchanged. Codex and Grok arguments SHALL be unchanged.
-
-The harness prompt SHALL say that a headless Claude task does not pass `--dangerously-skip-permissions` or `--permission-mode bypassPermissions`, that the harness allows Bash so `c3po ast`, `c3po harness`, and `aws` run, and that the sandbox and the broker decide what those commands may do. It SHALL say that a task does not read another session's scratch, that it copies an object it needs with `aws s3 sync` into its own scratch, and that it learns the profile names with `aws configure list-profiles`.
-
-#### Scenario: A headless task drops the bypass and allows the shell
-
-- **GIVEN** a Session that asks for a task with `claude -- -p "map the export" --dangerously-skip-permissions --permission-mode bypassPermissions`
-- **WHEN** the broker starts the task's Claude
-- **THEN** Claude's arguments SHALL NOT include `--dangerously-skip-permissions`, `--permission-mode`, or `bypassPermissions`
-- **AND** they SHALL allow Bash, Read, Glob, and Grep
-- **AND** `-p "map the export"` SHALL be passed unchanged
-
-#### Scenario: A requester's own allowed tools are kept
-
-- **WHEN** a headless Claude start passes `--allowedTools Bash,Edit`
-- **THEN** its arguments SHALL keep `--allowedTools Bash,Edit`
-- **AND** the broker SHALL add only Read, Glob, and Grep
-
-#### Scenario: An interactive Claude is unchanged
-
-- **WHEN** the broker starts Claude with arguments that include neither `-p` nor `--print`
-- **THEN** Claude SHALL get those arguments unchanged after the harness prompt
-
-#### Scenario: The sandbox still bounds a headless task
-
-- **WHEN** a headless Claude task tries to read a path the sandbox hides, such as `~/.aws` or an SSH key
-- **THEN** the read SHALL fail
-- **AND** an `aws s3 sync` from an `s3://` source into the task's own scratch SHALL go to the broker
-
-#### Scenario: The prompt names the headless rule
-
-- **WHEN** any harnessed agent starts
-- **THEN** its prompt SHALL say that a headless Claude task does not pass `--dangerously-skip-permissions` or `--permission-mode bypassPermissions`, that the harness allows Bash, that a task copies an object with `aws s3 sync` into its own scratch, and that `aws configure list-profiles` names the profiles
-
 ### Requirement: A requester applies a task's finished patch in the task's worktree
 
 Inside a Session, `c3po harness apply --session <id> <diff>` SHALL ask the broker to apply `<diff>` in the worktree of a task the caller requested with `c3po harness task`, ended or open. `<diff>` SHALL be a unified diff or a `c3po ast apply` manifest. A relative `<diff>` SHALL be resolved from the caller's working directory. Any other shape SHALL be a usage error. The broker SHALL run `c3po ast apply` on the diff from outside the sandbox, in the task's worktree and nowhere else. The caller's sandbox SHALL NOT gain write access to that worktree.
@@ -518,4 +474,70 @@ The broker SHALL put the accepted filters on the `gh` command line it composes, 
 - **WHEN** a Session runs `gh run list --commit xyz1234`, `gh run list --commit abc12`, `gh run list --branch -x`, `gh run list --status success`, `gh pr list --branch next`, or `gh run view 9 --workflow deploy.yml`
 - **THEN** the broker SHALL refuse it
 - **AND** `gh` MUST NOT be started
+
+### Requirement: A confined Claude start never runs in bypassPermissions
+
+When the broker starts the claude agent confined, as a launch, a child, a task, or an assignment runner, it SHALL prepare its arguments before any `--` before it confines the agent, whether or not they include `-p` or `--print`:
+
+- It SHALL remove `--dangerously-skip-permissions`.
+- It SHALL remove `--permission-mode bypassPermissions`, both the flag and the `bypassPermissions` value that belongs to it, and `--permission-mode=bypassPermissions`.
+- When no other `--permission-mode` remains, it SHALL add one before any `--`: `--permission-mode default` when the arguments include neither `-p` nor `--print`, so the person at the keyboard gets Claude's own prompts, and `--permission-mode dontAsk` when they include `-p` or `--print`, so a tool that is not allowed fails closed instead of waiting for nobody. A mode the requester passed, other than `bypassPermissions`, such as `acceptEdits`, `plan`, or `default`, SHALL stay, and the broker SHALL NOT add a mode on top of it.
+- When the arguments include `-p` or `--print`, for each of Bash, Read, Glob, and Grep that the arguments do not already allow through `--allowedTools` or `--allowed-tools`, it SHALL add it, as one `--allowedTools=<tools>` argument before any `--`. A tool with a rule, such as `Bash(git *)`, SHALL NOT count as allowing the whole tool. Edit, Write, and every other argument SHALL stay as the requester passed them.
+
+Claude reads a permission mode from the operator's settings only when `--permission-mode` gives none, so the added mode is what keeps a `defaultMode` of `bypassPermissions` in `~/.claude/settings.json` from reaching a confined start. The broker SHALL NOT copy or rewrite that settings file, SHALL NOT set `CLAUDE_CONFIG_DIR`, and SHALL NOT write a settings file that contains `bypassPermissions`. The user namespace, the read-only mounts, the capability drop, and the Landlock policy SHALL be unchanged, and the agent SHALL stay uid 0 inside its namespace, so the worktree stays read-only and a repo edit goes through `c3po ast`.
+
+The root session's unconfined agent SHALL get its arguments unchanged, with no permission mode added: its uid is the operator's real uid, and the settings bypass is wanted there. Codex and Grok arguments SHALL be unchanged.
+
+The harness prompt SHALL say that Claude inside the harness does not run in `bypassPermissions`, because the process is uid 0 and the harness is the gate, and that a bare `claude` starts in `default` mode. It SHALL say that the harness allows a headless Claude task Bash so `c3po ast`, `c3po harness`, and `aws` run, and that the sandbox and the broker decide what those commands may do. It SHALL say that a task does not read another session's scratch, that it copies an object it needs with `aws s3 sync` into its own scratch, and that it learns the profile names with `aws configure list-profiles`.
+
+#### Scenario: A bare claude starts in default mode
+
+- **GIVEN** the operator's `~/.claude/settings.json` has `permissions.defaultMode` set to `bypassPermissions`
+- **WHEN** the operator types `claude` with no arguments in a managed tmux session
+- **THEN** Claude's arguments SHALL NOT include `--dangerously-skip-permissions` or `bypassPermissions`
+- **AND** they SHALL include `--permission-mode default` after the harness prompt
+- **AND** Claude SHALL start instead of refusing the bypass as uid 0
+
+#### Scenario: A headless task drops the bypass and fails closed
+
+- **GIVEN** a Session that asks for a task with `claude -- -p "map the export" --dangerously-skip-permissions --permission-mode bypassPermissions`
+- **WHEN** the broker starts the task's Claude
+- **THEN** Claude's arguments SHALL NOT include `--dangerously-skip-permissions` or `bypassPermissions`
+- **AND** they SHALL allow Bash, Read, Glob, and Grep
+- **AND** they SHALL include `--permission-mode dontAsk`
+- **AND** `-p "map the export"` SHALL be passed unchanged
+
+#### Scenario: A requester's own permission mode is kept
+
+- **WHEN** a confined Claude start, interactive or headless, passes `--permission-mode acceptEdits`
+- **THEN** its arguments SHALL keep `--permission-mode acceptEdits`
+- **AND** the broker SHALL NOT add `--permission-mode default` or `--permission-mode dontAsk`
+
+#### Scenario: A requester's own allowed tools are kept
+
+- **WHEN** a headless Claude start passes `--allowedTools Bash,Edit`
+- **THEN** its arguments SHALL keep `--allowedTools Bash,Edit`
+- **AND** the broker SHALL add only Read, Glob, and Grep
+
+#### Scenario: The root session's Claude keeps the operator's settings
+
+- **WHEN** the root session runs its Claude unconfined
+- **THEN** Claude SHALL get its arguments unchanged after the root prompt, with no `--permission-mode` added
+
+#### Scenario: Codex and Grok are unchanged
+
+- **WHEN** the broker starts Codex or Grok confined
+- **THEN** the agent SHALL get its arguments unchanged after the harness prompt, including `--dangerously-skip-permissions` or `--permission-mode bypassPermissions` when the requester passed them
+
+#### Scenario: The sandbox still bounds a headless task
+
+- **WHEN** a headless Claude task tries to read a path the sandbox hides, such as `~/.aws` or an SSH key
+- **THEN** the read SHALL fail
+- **AND** an `aws s3 sync` from an `s3://` source into the task's own scratch SHALL go to the broker
+
+#### Scenario: The prompt names the confined-Claude rule
+
+- **WHEN** any harnessed agent starts
+- **THEN** its prompt SHALL say that Claude inside the harness does not run in `bypassPermissions` because the process is uid 0 and the harness is the gate, and that a bare `claude` starts in `default` mode
+- **AND** it SHALL say that the harness allows a headless task Bash, that a task copies an object with `aws s3 sync` into its own scratch, and that `aws configure list-profiles` names the profiles
 

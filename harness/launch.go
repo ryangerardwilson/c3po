@@ -165,7 +165,7 @@ func (b *Broker) runAgent(s *Session, dir string, args []string, stdin io.Reader
 		fmt.Fprintln(stderr, "c3po: credentials:", err)
 		return 1
 	}
-	argv := append(append([]string{bin}, withPrompt(s.profile.PromptArgs, agentPrompt)...), headless(s.profile.Name, args)...)
+	argv := append(append([]string{bin}, withPrompt(s.profile.PromptArgs, agentPrompt)...), confinedArgs(s.profile.Name, args)...)
 	cmd, err := b.confined(s, dir, env, argv)
 	if err != nil {
 		fmt.Fprintln(stderr, "c3po:", err)
@@ -180,25 +180,56 @@ func (b *Broker) runAgent(s *Session, dir string, args []string, stdin io.Reader
 // the read tools. The sandbox and the broker decide what each may do.
 var headlessTools = []string{"Bash", "Read", "Glob", "Grep"}
 
-// headless is args for agent, prepared when agent is claude and args
-// before any "--" include -p or --print: without --dangerously-skip-permissions
-// or --permission-mode bypassPermissions, which Claude refuses as uid 0 and
-// which the harness does not need, and with each of headlessTools the
-// arguments do not already allow added as one --allowedTools=<tools>. The
-// = form ends the list there, so it never takes the prompt. Every other
-// argument stays, and any other start is args unchanged.
-func headless(agent string, args []string) []string {
+// confinedArgs is args for agent as the broker starts it confined. A Claude
+// start never runs in bypassPermissions: Claude refuses it as uid 0, and
+// the harness is the gate. Before any "--", --dangerously-skip-permissions
+// and --permission-mode bypassPermissions in either spelling are removed.
+// When no other --permission-mode is left, one is added, so a defaultMode
+// of bypassPermissions in the operator's settings does not apply: default
+// for an interactive start, so the person at the keyboard gets Claude's
+// prompts, and dontAsk when args include -p or --print, so a tool that is
+// not allowed fails closed. A headless start also gets each of
+// headlessTools the arguments do not already allow, as one
+// --allowedTools=<tools>; the = form ends the list there, so it never takes
+// the prompt. Every other argument stays, and Codex and Grok get args
+// unchanged.
+func confinedArgs(agent string, args []string) []string {
+	if agent != "claude" {
+		return args
+	}
 	end := slices.Index(args, "--")
 	if end < 0 {
 		end = len(args)
 	}
 	opts := args[:end]
-	if agent != "claude" || !slices.Contains(opts, "-p") && !slices.Contains(opts, "--print") {
-		return args
+	out, moded, allowed := withoutBypass(opts)
+	mode := "default"
+	if slices.Contains(opts, "-p") || slices.Contains(opts, "--print") {
+		mode = "dontAsk"
+		var missing []string
+		for _, tool := range headlessTools {
+			if !allowed[tool] {
+				missing = append(missing, tool)
+			}
+		}
+		if len(missing) > 0 {
+			out = append(out, "--allowedTools="+strings.Join(missing, ","))
+		}
 	}
-	out := make([]string, 0, len(args)+1)
+	if !moded {
+		out = append(out, "--permission-mode", mode)
+	}
+	return append(out, args[end:]...)
+}
+
+// withoutBypass is opts without --dangerously-skip-permissions and
+// --permission-mode bypassPermissions, whether another permission mode is
+// left, and the tools --allowedTools or --allowed-tools allow whole. A
+// --permission-mode with no value names no mode and is dropped.
+func withoutBypass(opts []string) ([]string, bool, map[string]bool) {
+	out := make([]string, 0, len(opts)+3)
 	allowed := map[string]bool{}
-	listing := false
+	moded, listing := false, false
 	for i := 0; i < len(opts); i++ {
 		a := opts[i]
 		if listing && !isFlag(a) {
@@ -211,12 +242,15 @@ func headless(agent string, args []string) []string {
 		switch {
 		case a == "--dangerously-skip-permissions" || a == "--permission-mode=bypassPermissions":
 			continue
-		case a == "--permission-mode" && i+1 < len(opts):
-			i++
-			if opts[i] != "bypassPermissions" {
-				out = append(out, a, opts[i])
+		case a == "--permission-mode":
+			if i+1 < len(opts) && opts[i+1] != "bypassPermissions" {
+				out = append(out, a, opts[i+1])
+				moded = true
 			}
+			i++
 			continue
+		case name == "--permission-mode":
+			moded = true
 		case name == "--allowedTools" || name == "--allowed-tools":
 			if inline {
 				allowTools(allowed, value)
@@ -226,16 +260,7 @@ func headless(agent string, args []string) []string {
 		}
 		out = append(out, a)
 	}
-	var missing []string
-	for _, tool := range headlessTools {
-		if !allowed[tool] {
-			missing = append(missing, tool)
-		}
-	}
-	if len(missing) > 0 {
-		out = append(out, "--allowedTools="+strings.Join(missing, ","))
-	}
-	return append(out, args[end:]...)
+	return out, moded, allowed
 }
 
 // isFlag is how Claude's option parser tells a flag from a value.
@@ -372,9 +397,14 @@ start an agent inside the harness
   the agent runs confined in this process, in a Session with no peer, and
   no tmux session is made, so it ends when its terminal closes.
 
-  The arguments go to the agent unchanged, but for a headless Claude: when
-  they include -p or --print, the launcher drops --dangerously-skip-permissions
-  and --permission-mode bypassPermissions and allows Bash, Read, Glob, and
+  The arguments go to the agent unchanged, but for a confined Claude, which
+  never runs in bypassPermissions: it is uid 0, and the harness is the gate.
+  The launcher drops --dangerously-skip-permissions and --permission-mode
+  bypassPermissions, and when no other --permission-mode is left it adds
+  --permission-mode default, so a bare claude starts in default mode
+  whatever defaultMode the operator's settings give. When the arguments
+  include -p or --print it adds --permission-mode dontAsk instead, so a
+  tool that is not allowed fails closed, and allows Bash, Read, Glob, and
   Grep with --allowedTools, so c3po ast, c3po harness, and aws run with
   nobody to approve them. Each confined launch opens a Session with
   its own git worktree, scratch directory, and build directory, and starts

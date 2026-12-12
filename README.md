@@ -86,7 +86,7 @@ c3po grok [args...]
 
 Inside a confined Session, the same names open a child Session.
 
-Arguments go to the agent unchanged. `c3po grok --resume` reopens that Grok session's worktree. When the agent exits, c3po runs the configured checks, reports bypasses, and closes the Session. The agent's work stays on the branch `c3po/<session-id>` for you to merge.
+Arguments go to the agent unchanged, but a confined Claude never runs in `bypassPermissions`: it is uid 0 there, and the harness is the gate. c3po drops `--dangerously-skip-permissions` and `--permission-mode bypassPermissions`, and when no other `--permission-mode` is left it adds `default`, or `dontAsk` for a `-p` run, so a `defaultMode` of `bypassPermissions` in `~/.claude/settings.json` applies only to Claude outside the harness and in `root`. `c3po grok --resume` reopens that Grok session's worktree. When the agent exits, c3po runs the configured checks, reports bypasses, and closes the Session. The agent's work stays on the branch `c3po/<session-id>` for you to merge.
 
 When an agent starts, c3po removes what ended and went unused for 30 days under `~/.local/state/c3po/harness`: an ended Session's scratch and build directories, its worktree through `git worktree remove` (never forced, so a worktree with uncommitted work stays) and then its directory, ended root runs, and finished task logs. Open Sessions and their directories are never touched, and the branch stays.
 
