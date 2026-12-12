@@ -20,6 +20,10 @@ var (
 	ghLimit  = regexp.MustCompile(`^[1-9][0-9]*$`)
 	ghSlug   = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_.-]*/[A-Za-z0-9_.][A-Za-z0-9_.-]*$`)
 	ghOid    = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
+
+	ghWorkflow = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_.-]*$`)
+	ghBranch   = regexp.MustCompile(`^[A-Za-z0-9_./][A-Za-z0-9_./-]*$`)
+	ghSha      = regexp.MustCompile(`^[0-9A-Fa-f]{7,40}$`)
 )
 
 // The fixed --json field lists the broker reads pr view and run view with.
@@ -34,13 +38,40 @@ const (
 const ghPending = "gh.argv"
 
 // ghRequest is what the agent named: the shape (two words), an optional
-// pull request or run number, an optional --limit, and an optional
-// -R/--repo slug, which the broker matches but never passes on.
+// pull request or run number, an optional --limit, an optional -R/--repo
+// slug, which the broker matches but never passes on, and on run list the
+// optional --workflow, --branch, and --commit filters.
 type ghRequest struct {
-	Shape  string
-	Number string
-	Limit  string
-	Repo   string
+	Shape    string
+	Number   string
+	Limit    string
+	Repo     string
+	Workflow string
+	Branch   string
+	Commit   string
+}
+
+// flag is the field of r the agent's flag name fills and the form its
+// value must have, or nil when the agent may not pass that flag.
+func (r *ghRequest) flag(name string) (*string, *regexp.Regexp) {
+	switch name {
+	case "--limit":
+		return &r.Limit, ghLimit
+	case "-R", "--repo":
+		return &r.Repo, ghSlug
+	case "--workflow":
+		return &r.Workflow, ghWorkflow
+	case "--branch":
+		return &r.Branch, ghBranch
+	case "--commit":
+		return &r.Commit, ghSha
+	}
+	return nil, nil
+}
+
+// filtered reports whether r carries a run list filter.
+func (r ghRequest) filtered() bool {
+	return r.Workflow != "" || r.Branch != "" || r.Commit != ""
 }
 
 // ghRefusal is why the broker will not run gh with argv, or "" when argv is
@@ -53,8 +84,10 @@ func ghRefusal(argv []string) string {
 // parseGH is the request argv names, or why it is refused. The shapes are
 // run list [--limit N], run view <run-id>, run watch <run-id>, pr list
 // [--limit N], pr view, pr checks, or pr diff [<number>], pr status, and pr
-// merge <number>. -R or --repo <owner/name> may follow a shape that names a
-// number, and then the number is required. No argument may hold a shell
+// merge <number>. -R or --repo <owner/name> may follow run list, pr list,
+// or a shape that names a number, and then the number is required. run
+// list alone may also take --workflow <name>, --branch <name>, and
+// --commit <sha>. Each flag comes once. No argument may hold a shell
 // metacharacter, and no other flag is passed: --json, --jq, --template, a
 // merge method, --admin, --auto, --delete-branch, and --body among them,
 // since the broker composes every flag it runs. Everything else, the token,
@@ -78,14 +111,16 @@ func parseGH(argv []string) (ghRequest, string) {
 			words = append(words, a)
 			continue
 		}
+		field, form := r.flag(a)
 		switch {
-		case a == "--limit" && r.Limit == "" && i+1 < len(argv) && ghLimit.MatchString(argv[i+1]):
-			r.Limit = argv[i+1]
-		case (a == "-R" || a == "--repo") && r.Repo == "" && i+1 < len(argv) && ghSlug.MatchString(argv[i+1]):
-			r.Repo = argv[i+1]
-		default:
-			return r, fmt.Sprintf("the flag %q is not allowed; the agent passes only --limit <n> and -R/--repo <owner/name>, and the broker composes every other flag", a)
+		case field == nil:
+			return r, fmt.Sprintf("the flag %q is not allowed; the agent passes only --limit <n>, -R/--repo <owner/name>, and on run list --workflow <name>, --branch <name>, and --commit <sha>, and the broker composes every other flag", a)
+		case *field != "":
+			return r, fmt.Sprintf("the flag %q is given twice", a)
+		case i+1 >= len(argv) || !form.MatchString(argv[i+1]):
+			return r, fmt.Sprintf("the flag %q needs a value of the form %s", a, form)
 		}
+		*field = argv[i+1]
 		i++
 	}
 	r.Shape = strings.Join(words[:min(2, len(words))], " ")
@@ -93,10 +128,13 @@ func parseGH(argv []string) (ghRequest, string) {
 	if len(rest) == 1 && ghNumber.MatchString(rest[0]) {
 		r.Number = rest[0]
 	}
+	if r.filtered() && r.Shape != "run list" {
+		return r, "--workflow, --branch, and --commit go only with run list"
+	}
 	ok := false
 	switch r.Shape {
 	case "run list", "pr list":
-		ok = len(rest) == 0 && r.Repo == ""
+		ok = len(rest) == 0
 	case "pr status":
 		ok = len(rest) == 0 && r.Limit == "" && r.Repo == ""
 	case "run view", "run watch", "pr merge":
@@ -105,16 +143,16 @@ func parseGH(argv []string) (ghRequest, string) {
 		ok = (len(rest) == 0 && r.Repo == "" || len(rest) == 1 && r.Number != "") && r.Limit == ""
 	}
 	if !ok {
-		return r, "it is not run list, run view <run-id>, run watch <run-id>, pr list, pr view, pr checks, pr diff, pr status, pr merge <number>, or pr create, and -R/--repo needs a pull request or run number"
+		return r, "it is not run list, run view <run-id>, run watch <run-id>, pr list, pr view, pr checks, pr diff, pr status, pr merge <number>, or pr create, and -R/--repo needs run list, pr list, or a pull request or run number"
 	}
 	return r, ""
 }
 
 // argv is the gh command line the broker runs for r: the shape, the
-// number, --repo with the broker's own slug when it has one, --limit, and
-// the flags the broker owns, the fixed --json of pr view and run view and
-// --exit-status of run watch. pr create runs as the agent gave it, since
-// prCreateRefusal allows only its fixed flags.
+// number, --repo with the broker's own slug when it has one, --limit, the
+// run list filters, and the flags the broker owns, the fixed --json of pr
+// view and run view and --exit-status of run watch. pr create runs as the
+// agent gave it, since prCreateRefusal allows only its fixed flags.
 func (r ghRequest) argv(agent []string, slug string) []string {
 	if r.Shape == "pr create" {
 		return agent
@@ -126,8 +164,10 @@ func (r ghRequest) argv(agent []string, slug string) []string {
 	if slug != "" {
 		argv = append(argv, "--repo", slug)
 	}
-	if r.Limit != "" {
-		argv = append(argv, "--limit", r.Limit)
+	for _, f := range [][2]string{{"--limit", r.Limit}, {"--workflow", r.Workflow}, {"--branch", r.Branch}, {"--commit", r.Commit}} {
+		if f[1] != "" {
+			argv = append(argv, f[0], f[1])
+		}
 	}
 	switch r.Shape {
 	case "pr view":

@@ -129,6 +129,7 @@ An agent names only a verb, a number, and which repository:
 | Agent runs | Broker runs |
 |---|---|
 | `gh run list [--limit N]`, `gh pr list [--limit N]`, `gh pr status` | the same, in the Session's worktree |
+| `gh run list -R <owner/name> [--workflow <name>] [--branch <name>] [--commit <sha>]`, `gh pr list -R <owner/name>` | the same with `--repo <slug>`, the filters after it |
 | `gh pr view [<n>]` | `gh pr view [<n>] --json` with the broker's fixed fields: number, title, url, state, draft, base, head, head oid, merge state, merge commit, and the check rollup |
 | `gh run view <id>` | `gh run view <id> --json` with id, status, conclusion, head sha, branch, event, workflow, and url |
 | `gh pr checks [<n>]`, `gh pr diff [<n>]` | the same |
@@ -136,7 +137,7 @@ An agent names only a verb, a number, and which repository:
 | `gh pr merge <n>` | reads the pull request, then `gh pr merge <n> --repo <slug> --<method> --match-head-commit <head oid>` when its checks are green, or stages that line for `c3po harness gh apply` when they are not |
 | `gh pr create --title <t> --body <b>` or `--fill`, with `--draft` and `--base <branch>` | the same, only from the Session's branch |
 
-`-R`/`--repo <owner/name>` may follow a request that names a number. It must be the origin of the Session's worktree or of a repository under `[[task]]`, and the broker passes the origin it read from `git remote get-url origin`. Every other flag, `--json`, `--jq`, `--template`, a merge method, `--admin`, `--auto`, `--delete-branch`, and `--body` among them, is refused, and so are `pr close`, `pr comment`, `api`, and the token commands.
+`-R`/`--repo <owner/name>` may follow `run list`, `pr list`, or a request that names a number. It must be the origin of the Session's worktree or of a repository under `[[task]]`, and the broker passes the origin it read from `git remote get-url origin`. `run list` alone may also take `--workflow <name>` (letters, digits, `.`, `_`, `-`), `--branch <name>` (the same and `/`), and `--commit <sha>` (7 to 40 hex digits), so a Session finds a deploy run on a `[[task]]` repository with `gh run list -R <owner/name> --workflow deploy.yml` and then views or watches it by id with the same `-R`. Every other flag, `--json`, `--jq`, `--template`, a merge method, `--admin`, `--auto`, `--delete-branch`, and `--body` among them, is refused, and so are `pr close`, `pr comment`, `api`, and the token commands.
 
 The merge method comes from promotion rules on the `[[task]]` entry:
 

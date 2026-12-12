@@ -168,9 +168,11 @@ the launcher's broker, from inside a Session, and its setup outside
     and composes every flag itself. The agent passes only these shapes:
     run list [--limit N], run view <run-id>, run watch <run-id>, pr list
     [--limit N], pr view, pr checks, or pr diff [<number>], pr status, and
-    pr merge <number>. -R/--repo <owner/name> may follow a shape with a
-    number, and only names the origin of this Session's worktree or of a
-    repo under [[task]]; the broker passes the origin as git spells it.
+    pr merge <number>. -R/--repo <owner/name> may follow run list, pr list,
+    or a shape with a number, and only names the origin of this Session's
+    worktree or of a repo under [[task]]; the broker passes the origin as
+    git spells it. run list alone may also take --workflow <name>, --branch
+    <name>, and --commit <sha>, which the broker passes after --repo.
     pr view and run view print the broker's fixed --json fields, and run
     watch runs with --exit-status, so its exit code is the run's
     conclusion; each read is verified. pr merge reads the pull request

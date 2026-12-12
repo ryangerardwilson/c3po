@@ -131,6 +131,9 @@ func TestGHAllowlist(t *testing.T) {
 		{"pr", "merge", "1"}, {"pr", "merge", "1", "-R", "o/r"}, {"pr", "merge", "1", "--repo", "Owner/Repo.x"},
 		{"run", "watch", "9"}, {"run", "watch", "9", "-R", "o/r"}, {"run", "view", "9", "--repo", "o/r"},
 		{"pr", "view", "7", "-R", "o/r"}, {"pr", "checks", "7", "-R", "o/r"}, {"pr", "diff", "-R", "o/r", "7"},
+		{"pr", "list", "-R", "o/r"}, {"run", "list", "-R", "o/r"}, {"run", "list", "--repo", "o/r", "--limit", "3"},
+		{"run", "list", "--workflow", "deploy.yml"}, {"run", "list", "--branch", "release/next"}, {"run", "list", "--commit", "abc1234"},
+		{"run", "list", "--commit", strings.Repeat("A", 40)}, {"run", "list", "-R", "o/r", "--workflow", "Deploy_1-x", "--branch", "a.b/c_d-e", "--commit", "0123456789abcdef"},
 	} {
 		if why := ghRefusal(argv); why != "" {
 			t.Errorf("%q refused: %s", argv, why)
@@ -155,9 +158,17 @@ func TestGHAllowlist(t *testing.T) {
 		{"pr", "merge", "1", "-R", "o"}, {"pr", "merge", "1", "-R", "-x/r"}, {"pr", "merge", "1", "-R", "h/o/r"},
 		{"pr", "view", "1", "--json", "title"}, {"pr", "view", "--json", "title"}, {"pr", "view", "1", "--jq", ".x"},
 		{"pr", "view", "1", "--template", "x"}, {"run", "view", "1", "--json", "status"}, {"pr", "view", "-R", "o/r"},
-		{"pr", "checks", "-R", "o/r"}, {"pr", "list", "-R", "o/r"}, {"run", "list", "-R", "o/r"}, {"pr", "status", "-R", "o/r"},
+		{"pr", "checks", "-R", "o/r"}, {"pr", "status", "-R", "o/r"}, {"pr", "list", "-R", "o/r", "7"}, {"run", "list", "-R", "o/r", "9"},
 		{"run", "watch"}, {"run", "watch", "9", "--exit-status"}, {"run", "watch", "x"},
 		{"pr", "close", "1", "-R", "o/r"}, {"api", "repos/o/r", "-R", "o/r"}, {"auth", "token", "-R", "o/r"},
+		{"run", "list", "--commit", "abc123"}, {"run", "list", "--commit", strings.Repeat("a", 41)}, {"run", "list", "--commit", "xyz1234"},
+		{"run", "list", "--commit"}, {"run", "list", "--commit=abc1234"}, {"run", "list", "--branch", "-x"}, {"run", "list", "--branch", "a b"},
+		{"run", "list", "--branch", "a:b"}, {"run", "list", "--workflow", "a/b"}, {"run", "list", "--workflow", "-x"}, {"run", "list", "--workflow", "Deploy prod"},
+		{"run", "list", "--workflow", "a", "--workflow", "b"}, {"run", "list", "--branch", "a", "--branch", "b"},
+		{"run", "list", "--status", "success"}, {"run", "list", "--event", "push"}, {"run", "list", "--user", "x"}, {"run", "list", "--all"},
+		{"run", "list", "--json", "databaseId"}, {"run", "list", "--jq", ".[]"}, {"run", "list", "-w", "deploy.yml"}, {"run", "list", "-b", "next"},
+		{"run", "view", "9", "--workflow", "deploy.yml"}, {"run", "watch", "9", "--branch", "next"}, {"run", "view", "9", "--commit", "abc1234"},
+		{"pr", "list", "--branch", "next"}, {"pr", "list", "--commit", "abc1234"}, {"pr", "view", "7", "--workflow", "x"},
 	} {
 		if why := ghRefusal(argv); why == "" {
 			t.Errorf("%q allowed", argv)
@@ -553,6 +564,76 @@ func TestGHReadsUseTheBrokersFields(t *testing.T) {
 	checks, err := stepChecks(s.ID, "run")
 	if err != nil || len(checks) != 15 || checks[8] != lever(leverVerified) || checks[7] != (Check{Name: "exit", Result: "failed", Detail: "exit 3"}) {
 		t.Fatalf("checks: %+v %v", checks, err)
+	}
+}
+
+// run list and pr list may name a [[task]] repo with -R. The broker runs
+// them with its own spelling of that origin, and passes the run list
+// filters after --repo and --limit. A list without -R is unchanged. Each
+// is verified.
+func TestGHListsRunsOnATaskRepo(t *testing.T) {
+	w := newMergeWorld(t)
+	s := w.session()
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"run", "list", "-R", "owner/mono"}, "run list --repo Owner/Mono"},
+		{[]string{"run", "list", "--commit", "abc1234", "--branch", "release/next", "--workflow", "deploy.yml", "--limit", "3", "--repo", "OWNER/MONO"},
+			"run list --repo Owner/Mono --limit 3 --workflow deploy.yml --branch release/next --commit abc1234"},
+		{[]string{"run", "list", "--workflow", "ci.yml"}, "run list --workflow ci.yml"},
+		{[]string{"pr", "list", "-R", "Owner/Mono", "--limit", "2"}, "pr list --repo Owner/Mono --limit 2"},
+		{[]string{"run", "list", "--limit", "5"}, "run list --limit 5"},
+		{[]string{"run", "list"}, "run list"},
+	} {
+		w.pr("OPEN", "next", "feature", "CLEAN", false, greenChecks)
+		code, stdout, stderr := w.gh(s, c.args...)
+		if code != 0 || w.calls() != c.want+"\n" || !strings.Contains(stdout, "fake gh "+c.want+"\n") {
+			t.Fatalf("%q: %d %q %q calls %q", c.args, code, stdout, stderr, w.calls())
+		}
+	}
+	n, err := countWhere("harness_step", "session_id = "+q(s.ID)+" AND action = 'run' AND outcome = 'executed'")
+	checks, cerr := stepChecks(s.ID, "run")
+	if err != nil || cerr != nil || n != 6 || len(checks) != 18 || checks[2] != lever(leverVerified) || checks[17] != lever(leverVerified) {
+		t.Fatalf("steps %d %v checks %+v %v", n, err, checks, cerr)
+	}
+	for _, fact := range []string{"`gh run list -R <owner/name>`", "`[[task]]` repo", "`--workflow`, `--branch`, and `--commit` narrow that list",
+		"`run view` and `run watch` take the id from that list and the same `-R`"} {
+		if !strings.Contains(agentPrompt, fact) {
+			t.Errorf("the prompt does not say %s", fact)
+		}
+	}
+}
+
+// A list on a repo that is neither the worktree's origin nor a [[task]]
+// origin, a bad commit, a filter off run list, and an unknown flag are
+// refused, and gh is not started.
+func TestGHListIsRefusedOffTheTaskRepos(t *testing.T) {
+	w := newMergeWorld(t)
+	s := w.session()
+	w.pr("OPEN", "next", "feature", "CLEAN", false, greenChecks)
+	for _, c := range []struct {
+		args []string
+		why  string
+	}{
+		{[]string{"run", "list", "-R", "other/repo"}, "other/repo is not the origin of this Session's worktree or of a repo under [[task]] in " + ConfigPath(w.home)},
+		{[]string{"pr", "list", "--repo", "other/repo"}, "other/repo is not the origin"},
+		{[]string{"run", "list", "-R", "Owner/Mono", "--commit", "xyz1234"}, `the flag "--commit" needs a value`},
+		{[]string{"run", "list", "--commit", "abc12"}, `the flag "--commit" needs a value`},
+		{[]string{"run", "list", "-R", "Owner/Mono", "--status", "success"}, `the flag "--status" is not allowed`},
+		{[]string{"run", "view", "9", "--workflow", "deploy.yml"}, "go only with run list"},
+	} {
+		code, stdout, stderr := w.gh(s, c.args...)
+		if code == 0 || stdout != "" || !strings.Contains(stderr, c.why) || !strings.Contains(stderr, "does not run it") {
+			t.Fatalf("%q: %d %q %q", c.args, code, stdout, stderr)
+		}
+	}
+	if w.calls() != "" {
+		t.Fatalf("gh ran: %q", w.calls())
+	}
+	n, err := countWhere("harness_step", "session_id = "+q(s.ID)+" AND action = 'run' AND outcome = 'refused'")
+	if err != nil || n != 6 {
+		t.Fatalf("refused steps %d %v", n, err)
 	}
 }
 

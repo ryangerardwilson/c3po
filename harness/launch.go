@@ -386,7 +386,7 @@ start an agent inside the harness
   and apply, snapshot, and restore desktop are staged for the operator's c3po harness tesseract apply --session <id>
   --expect-hash <sha256>, the hash the stage printed. gh run list, run
   view, and pr list, view, checks, diff, and status run in the broker with
-  the operator's keyring, and so does pr create from the Session's own
+  the operator's keyring, run list also on a [[task]] repo with -R, and so does pr create from the Session's own
   branch; other gh is refused. c3po harness launcher stages the worktree's
   .config/hypr/launch-chromium-devtools.sh for the operator's c3po harness
   launcher apply --session <id> --expect-hash <sha256>. Before Grok starts,
