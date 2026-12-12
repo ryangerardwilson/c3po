@@ -9,6 +9,7 @@ It also carries the command-line tools those agents use (`ast`, `gmail`, `slack`
 - **An agent cannot write a repository directly.** Each agent runs under Landlock with its worktree read-only. `sed -i` on a repo file fails in the kernel. Edits go through `c3po ast`, which a broker outside the sandbox applies after a hash check and a complexity gate.
 - **Each agent works alone.** Every launch is a Session with its own git worktree, scratch directory, and build directory.
 - **Secrets and escape routes are hidden.** SSH and GnuPG keys, the 1Password token, the gh login, and the tmux, D-Bus, Docker, SSH agent, and Wayland sockets are not reachable from inside.
+- **An agent cannot change what its next session loads.** Its settings, skills, and plugins are read-only mounts in the sandbox's own mount namespace, and the sandbox holds no capability to remount or unshare them. A locked path that is missing is created empty and sealed, so a session cannot plant one. The rest of its state directory stays writable, so a browser login can save its credential. The operator's existing files stay writable.
 - **Spawned agents are bound too.** When an agent starts another agent, the broker opens a child Session that is never wider than its parent, within limits the operator sets.
 - **Nothing reaches the live desktop without the operator.** A change to live files is staged with a diff and a backup, and the operator applies it by hash from outside the Session.
 - **Everything is recorded.** Each request to the broker is a Step with its Checks in c3po's sqlite file. On exit, any file changed without the broker is reported as a bypass.
@@ -17,7 +18,7 @@ The network is not filtered and commits are not signed. Tests and builds an agen
 
 ## Quick start
 
-Requires Linux with Landlock, Go, git, and [nebula](https://github.com/ryangerardwilson/nebula).
+Requires Linux with Landlock and unprivileged user namespaces, Go, git, and [nebula](https://github.com/ryangerardwilson/nebula).
 
 ```sh
 git clone https://github.com/ryangerardwilson/c3po

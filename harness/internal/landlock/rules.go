@@ -9,17 +9,18 @@ import (
 // Rules maps each path to the rights granted beneath it. Landlock only
 // grants, so a path is kept out by granting each of its siblings instead of
 // its parent, all the way down from the root of the grant. A directory on
-// the way to a hidden or locked path gets no rule of its own: it can be
-// walked through but not listed or, for writes, added to. Entries made
-// there after the grant are not reachable either.
+// the way to a hidden path gets no rule of its own: it can be walked
+// through but not listed or, for writes, added to. Entries made there after
+// the grant are not reachable either. Locked paths get no exception: each
+// writable root is granted in full, and the locked paths in it are
+// read-only mounts.
 func Rules(p Policy) map[string]uint64 {
 	rules := map[string]uint64{}
 	hidden := canonical(p.Hidden)
 	grant(rules, "/", hidden, readAccess)
-	keep := append(canonical(p.Locked), hidden...)
 	for _, root := range canonical(p.Writable) {
 		if exists(root) {
-			grant(rules, root, keep, writeAccess)
+			grant(rules, root, hidden, writeAccess)
 		}
 	}
 	for _, dev := range p.Devices {

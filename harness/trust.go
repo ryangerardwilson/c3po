@@ -9,9 +9,8 @@ import (
 )
 
 // trustGrokFolder records folder in Grok's folder-trust store. The launcher
-// writes it before Grok starts. Once the sandbox is on, ~/.grok cannot gain
-// a file, because the locked settings sit in that directory, and Grok saves
-// trust by creating one.
+// writes it before Grok starts, so Grok starts in the worktree without
+// asking.
 func trustGrokFolder(home, folder string) error {
 	if !filepath.IsAbs(folder) {
 		return fmt.Errorf("%s is not an absolute path", folder)

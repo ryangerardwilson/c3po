@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/ryangerardwilson/c3po/harness/internal/landlock"
+	"github.com/ryangerardwilson/c3po/harness/internal/seal"
 	"github.com/ryangerardwilson/c3po/internal/sqlxdb"
 )
 
@@ -80,7 +81,9 @@ func (b *Broker) interventionist(run RootRun, p Profile, bin string, argv, env [
 	if b.AllowKernelGaps {
 		args = append(args, allowKernelGaps)
 	}
-	return exec.Command(b.Self, append(append(args, string(policy), "--", bin), argv...)...), out, nil
+	cmd := exec.Command(b.Self, append(append(args, string(policy), "--", bin), argv...)...)
+	cmd.SysProcAttr = seal.Namespace()
+	return cmd, out, nil
 }
 
 // installedCommit is the commit the c3po on the operator's PATH was built

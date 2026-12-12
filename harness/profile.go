@@ -23,6 +23,8 @@ type Profile struct {
 	// Locked are settings files, skills, and the always-loaded
 	// instruction files inside State that stay read-only inside the
 	// sandbox, so a session cannot rewrite what the next one loads.
+	// A name containing a dot is a file; any other name is a directory.
+	// A missing one is created empty when the session starts, then sealed.
 	Locked []string
 	// Credentials are the environment variables the launcher fills from
 	// the agent's vault through nebula crypt load. No other variable from

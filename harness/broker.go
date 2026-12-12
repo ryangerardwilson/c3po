@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/ryangerardwilson/c3po/ast"
+	"github.com/ryangerardwilson/c3po/harness/internal/seal"
 	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 )
 
@@ -287,6 +288,7 @@ func (b *Broker) confined(s *Session, dir string, env, argv []string) (*exec.Cmd
 		args = append(args, allowKernelGaps)
 	}
 	cmd := exec.Command(b.Self, append(append(args, string(policy), "--"), argv...)...)
+	cmd.SysProcAttr = seal.Namespace()
 	cmd.Dir = dir
 	cmd.Env = env
 	return cmd, nil

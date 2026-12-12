@@ -16,6 +16,7 @@ import (
 	"syscall"
 
 	"github.com/ryangerardwilson/c3po/harness/internal/landlock"
+	"github.com/ryangerardwilson/c3po/harness/internal/seal"
 	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 	"golang.org/x/term"
 )
@@ -408,10 +409,13 @@ func toBrokerWith(op string, args []string, stdin []byte, stdout, stderr io.Writ
 }
 
 // ConfineMain is c3po __confine [--allow-kernel-gaps] <policy> --
-// <program> [args...]. It confines this process with Landlock and executes
-// program in its place, so the program and everything it starts stay
-// confined. It refuses to run the program unconfined, and refuses a kernel
-// whose Landlock has gaps unless --allow-kernel-gaps is given.
+// <program> [args...]. It seals the policy's locked paths read-only in a
+// private mount namespace, drops every capability, confines this process
+// with Landlock, and executes program in its place, so the program and
+// everything it starts stay confined. It must be started with
+// seal.Namespace. It refuses to run the program unconfined or unsealed, and
+// refuses a kernel whose Landlock has gaps unless --allow-kernel-gaps is
+// given.
 func ConfineMain(args []string, stderr io.Writer) int {
 	allow := len(args) > 0 && args[0] == allowKernelGaps
 	if allow {
@@ -438,6 +442,14 @@ func ConfineMain(args []string, stderr io.Writer) int {
 	}
 	if refuseForGaps(gaps, allow) {
 		fmt.Fprintf(stderr, "c3po: sandbox: this kernel cannot enforce the policy; refusing without %s\n", allowKernelGaps)
+		return 1
+	}
+	if err := seal.Lock(p.Locked); err != nil {
+		fmt.Fprintln(stderr, "c3po: sandbox:", err)
+		return 1
+	}
+	if err := seal.DropCapabilities(); err != nil {
+		fmt.Fprintln(stderr, "c3po: sandbox:", err)
 		return 1
 	}
 	if err := landlock.Restrict(p); err != nil {

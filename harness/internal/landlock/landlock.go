@@ -36,7 +36,9 @@ const (
 )
 
 // Policy is what a confined process may reach. Everything is readable except
-// Hidden. Only Writable, minus Locked, and Devices are writable. Pathname
+// Hidden. Only Writable and Devices are writable. Locked is not Landlock's:
+// a locked path inside a writable one would leave its directory unable to
+// gain a file, so c3po __confine mounts it read-only before Restrict. Pathname
 // UNIX sockets resolve only beneath Sockets. Abstract UNIX sockets and
 // signals do not reach outside the domain, and Landlock already refuses
 // ptrace of a process outside it.
