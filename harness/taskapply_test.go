@@ -227,6 +227,32 @@ func headLine(t *testing.T, path string) string {
 	return line
 }
 
+// The task still holds the writer Lease, but its broker is gone. The apply
+// releases that lease, writes the worktree, and leaves the lease free.
+func TestADeadTaskBrokerReleasesTheWriterLease(t *testing.T) {
+	w := newWorld(t)
+	requester := w.session()
+	other, _ := w.taskRepo()
+	task := w.openTask(requester, other, false)
+	diff := filepath.Join(task.Scratch, "apply.diff")
+	writeFile(t, diff, fDiff)
+	head, _ := git(task.Worktree, "rev-parse", "HEAD")
+	a := applyWorld{world: w, requester: requester, task: task, repo: other, diff: diff, head: head}
+	if holder := a.writer(); holder != task.ID {
+		t.Fatalf("the task does not hold the lease: %q", holder)
+	}
+	out, errb, code := a.apply(requester, "--session", task.ID, diff)
+	if code != 0 || !strings.Contains(errb, "its broker is gone") {
+		t.Fatalf("apply %d: %s %s", code, out, errb)
+	}
+	if readFile(t, filepath.Join(task.Worktree, "new.txt")) != "new\n" {
+		t.Fatal("the diff did not land")
+	}
+	if holder := a.writer(); holder != "" {
+		t.Fatalf("session %s still holds the writer Lease", holder)
+	}
+}
+
 // While a Session holds the repo's writer Lease, the apply is refused by
 // that Session's name, nothing changes, and the Lease stays with it.
 func TestAHeldWriterLeaseRefusesTheApply(t *testing.T) {

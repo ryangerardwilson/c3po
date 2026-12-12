@@ -67,6 +67,10 @@ func (b *Broker) taskApply(s *Session, req brokerwire.Request, stdout, stderr io
 		return 1
 	}
 	name := writerLease(task.Repo)
+	if why := releaseDeadWriter(b, id, name, stderr); why != "" {
+		steps.refuse(stderr, diff, "writer", why)
+		return 1
+	}
 	release, why := takeWriter(s, task.Repo, name)
 	if why != "" {
 		steps.refuse(stderr, diff, "writer", why)
@@ -129,6 +133,25 @@ func taskDiff(dir, diff, scratch string) (string, string) {
 		return diff, fmt.Sprintf("%s is not a regular file in the task's scratch %s", diff, scratch)
 	}
 	return diff, ""
+}
+
+// releaseDeadWriter releases the writer Lease when the task being applied
+// still holds it and its broker no longer answers. The agent is gone, so
+// the lease would otherwise block the apply forever. A different Session
+// that holds the lease is left alone.
+func releaseDeadWriter(b *Broker, task, name string, stderr io.Writer) string {
+	holder, err := leaseHolder("job", name)
+	if err != nil {
+		return err.Error()
+	}
+	if holder != task || answers(filepath.Join(b.Sockets, holder, "broker.sock")) {
+		return ""
+	}
+	if err := releaseLease(holder, "job", name); err != nil {
+		return err.Error()
+	}
+	fmt.Fprintf(stderr, "c3po: session %s holds job %s but its broker is gone; the lease is released\n", holder, name)
+	return ""
 }
 
 // takeWriter gives s the writer Lease name on repo for one apply and
