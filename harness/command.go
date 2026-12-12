@@ -217,13 +217,20 @@ the launcher's broker, from inside a Session, and its setup outside
     and worktree and its own ~/.aws caches. Reads: help, sts, configure
     list-profiles, get, list, describe, and head operations, and s3 ls,
     and s3 cp and sync from a bucket to a local path inside the Session.
-    login, logout, configure, sso, an operation or flag starting with
-    create, delete, put, update, modify, terminate, stop, start, upload,
-    deploy, invoke, or run, s3 mb, rb, rm, and mv, ssm start-session and
-    send-command, a credential-issuing operation, --endpoint-url, --debug,
-    an upload, and any other local path are refused; the operator runs aws
-    login in their own terminal. A read is verified. Outside a Session
-    this execs the real aws
+    An [[aws.upload]] entry (profile, account, bucket, prefix) in the
+    harness config lets s3 cp and sync, --dryrun too, upload from inside
+    the Session to s3://<bucket>/<prefix>... with --profile <profile>; an
+    [[aws.task]] entry (profile, account, cluster, family) lets ecs
+    run-task start <family>[:<revision>] on <cluster> with that profile.
+    Before either the broker runs aws sts get-caller-identity --profile
+    <profile> and refuses unless the account matches. login, logout,
+    configure, sso, an operation or flag starting with create, delete, put,
+    update, modify, terminate, stop, start, upload, deploy, invoke, or run,
+    s3 mb, rb, rm, and mv, ssm start-session and send-command, a
+    credential-issuing operation, --endpoint-url, --debug, any other
+    upload, and any other local path are refused; the operator runs aws
+    login in their own terminal. A read is verified, an upload or task
+    reversible. Outside a Session this execs the real aws
   c3po harness launcher
     ask the broker to stage this Session's worktree file
     .config/hypr/launch-chromium-devtools.sh, or [launcher] path in the
@@ -351,6 +358,7 @@ outcome (a merge whose checks passed on the merged result, a gh pr merge
 re-read as MERGED) or ran a fixed read-only command (a gh read or run
 watch, tesseract list desktop, a nebula crypt read, an aws read); reversible for a
 content-bearing change it did not judge (a commit on the Session's branch,
+a configured aws upload or ECS task,
 a stage, an apply that kept a backup, gh pr create, a merge reversed after
 a failed check). After a launcher, tesseract, or gh stage the broker copies
 the apply line it printed to the operator's clipboard with wl-copy and the

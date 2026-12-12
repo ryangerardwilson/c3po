@@ -115,7 +115,9 @@ var strippedEnv = []string{
 // agentEnv is base without escape sockets, the token, an AWS credential,
 // or any agent's credentials, plus the Session's variables and this agent's credentials.
 // Temporary files and caches go to the scratch and build directories, and
-// the Session's shims come first on PATH.
+// the Session's shims come first on PATH. BASH_ENV and ENV name the bin's
+// path file, so a script whose shell put ~/.local/bin first still runs the
+// shims.
 func (s *Session) agentEnv(base, strip, creds []string) []string {
 	drop := map[string]bool{}
 	for _, list := range [][]string{strippedEnv, tokenVars, awsCredentialEnv, strip} {
@@ -123,7 +125,7 @@ func (s *Session) agentEnv(base, strip, creds []string) []string {
 			drop[name] = true
 		}
 	}
-	for _, name := range []string{brokerwire.SessionEnv, brokerwire.SocketEnv, "C3PO_ACTOR", "TMPDIR", "XDG_CACHE_HOME", "GOCACHE", "PATH"} {
+	for _, name := range []string{brokerwire.SessionEnv, brokerwire.SocketEnv, "C3PO_ACTOR", "TMPDIR", "XDG_CACHE_HOME", "GOCACHE", "PATH", "BASH_ENV", "ENV"} {
 		drop[name] = true
 	}
 	path := s.bin()
@@ -142,6 +144,8 @@ func (s *Session) agentEnv(base, strip, creds []string) []string {
 		brokerwire.SocketEnv+"="+s.Socket,
 		"C3PO_ACTOR=agent",
 		"PATH="+path,
+		"BASH_ENV="+filepath.Join(s.bin(), pathFile),
+		"ENV="+filepath.Join(s.bin(), pathFile),
 		"TMPDIR="+filepath.Join(s.Scratch, "tmp"),
 		"XDG_CACHE_HOME="+filepath.Join(s.Build, "cache"),
 		"GOCACHE="+filepath.Join(s.Build, "go-build"),

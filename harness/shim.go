@@ -41,6 +41,25 @@ func writeShim(dir, name, c3po, command string) error {
 	return os.Rename(tmp, path)
 }
 
+// pathFile is the file in a Session's bin that BASH_ENV and ENV name.
+const pathFile = "path.sh"
+
+// writePathFile writes dir/path.sh, which puts dir first on PATH when it
+// is not already. A shell that sources it after a bashrc or mise put
+// ~/.local/bin first runs the shims again. It is not executable, so a PATH
+// lookup never runs it.
+func writePathFile(dir string) error {
+	q := shellQuote(dir)
+	body := fmt.Sprintf("%s: BASH_ENV and ENV source this to put the Session's shims first on PATH\n"+
+		"case \"$PATH\" in\n%s | %s:*) ;;\n*) PATH=%s:\"$PATH\"; export PATH ;;\nesac\n", shimMarker, q, q, q)
+	path := filepath.Join(dir, pathFile)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(body), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

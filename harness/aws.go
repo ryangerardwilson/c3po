@@ -1,13 +1,16 @@
 package harness
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -59,13 +62,106 @@ var (
 )
 
 // awsCall is an aws command line split into its words: the service and
-// operation, the flag names, the words after the operation that are not
-// a flag's first value, and every word that names a file:// input.
+// operation, the flag names, each flag's values, the words after the
+// operation that are not a flag's first value, and every word that names
+// a file:// input.
 type awsCall struct {
 	service, op string
 	flags       []string
+	values      map[string][]string
 	positional  []string
 	files       []string
+}
+
+// one is the value of the flag name when it is given exactly once with a
+// value.
+func (c awsCall) one(name string) (string, bool) {
+	v := c.values[name]
+	if len(v) != 1 || v[0] == "" {
+		return "", false
+	}
+	return v[0], true
+}
+
+// awsConfig is the [aws] table: the uploads and ECS tasks the broker runs
+// for a Session. Neither has a default, so with no entry every upload and
+// every run stays refused.
+type awsConfig struct {
+	Uploads []awsUpload `toml:"upload"`
+	Tasks   []awsTask   `toml:"task"`
+}
+
+// awsUpload is one [[aws.upload]] entry: s3 cp and s3 sync may upload a
+// Session's files under s3://Bucket/Prefix with Profile, whose account
+// must be Account.
+type awsUpload struct {
+	Profile string `toml:"profile"`
+	Account string `toml:"account"`
+	Bucket  string `toml:"bucket"`
+	Prefix  string `toml:"prefix"`
+}
+
+// awsTask is one [[aws.task]] entry: ecs run-task may start Family on
+// Cluster with Profile, whose account must be Account.
+type awsTask struct {
+	Profile string `toml:"profile"`
+	Account string `toml:"account"`
+	Cluster string `toml:"cluster"`
+	Family  string `toml:"family"`
+}
+
+// awsGrant is what an [[aws.upload]] or [[aws.task]] entry lets one call
+// do: what names it for the Step, the profile the call names and the
+// account that profile must be, and, for an upload, its local source.
+type awsGrant struct {
+	what, profile, account, source string
+}
+
+var (
+	awsAccountRE  = regexp.MustCompile(`^[0-9]{12}$`)
+	awsBucketRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+	awsRevisionRE = regexp.MustCompile(`^[0-9]+$`)
+)
+
+// check refuses an [[aws.upload]] or [[aws.task]] entry with an empty
+// field, an account that is not twelve digits, a bucket that is not a
+// bucket name, a prefix that is not a clean key ending in /, or a family
+// that names a revision.
+func (c awsConfig) check() error {
+	for _, u := range c.Uploads {
+		switch {
+		case u.Profile == "" || u.Account == "" || u.Bucket == "" || u.Prefix == "":
+			return fmt.Errorf("[[aws.upload]] needs profile, account, bucket, and prefix")
+		case !awsAccountRE.MatchString(u.Account):
+			return fmt.Errorf("[[aws.upload]] account %q is not twelve digits", u.Account)
+		case !awsBucketRE.MatchString(u.Bucket):
+			return fmt.Errorf("[[aws.upload]] bucket %q is not an S3 bucket name", u.Bucket)
+		case !strings.HasSuffix(u.Prefix, "/") || !cleanS3Key(u.Prefix):
+			return fmt.Errorf("[[aws.upload]] prefix %q is not a key prefix ending in / with no empty, ., or .. segment", u.Prefix)
+		}
+	}
+	for _, t := range c.Tasks {
+		switch {
+		case t.Profile == "" || t.Account == "" || t.Cluster == "" || t.Family == "":
+			return fmt.Errorf("[[aws.task]] needs profile, account, cluster, and family")
+		case !awsAccountRE.MatchString(t.Account):
+			return fmt.Errorf("[[aws.task]] account %q is not twelve digits", t.Account)
+		case strings.Contains(t.Family, ":"):
+			return fmt.Errorf("[[aws.task]] family %q names a revision; name the family alone", t.Family)
+		}
+	}
+	return nil
+}
+
+// cleanS3Key reports whether key, less a trailing /, has no empty, ., or
+// .. segment.
+func cleanS3Key(key string) bool {
+	for _, seg := range strings.Split(strings.TrimSuffix(key, "/"), "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // awsCommand is c3po harness aws, which the aws shim in a Session runs.
@@ -89,7 +185,7 @@ func awsCommand(args []string, stdout, stderr io.Writer) int {
 // broker knows may appear, since an unknown one might take the service
 // name as its value.
 func parseAWS(args []string) (awsCall, string) {
-	var c awsCall
+	c := awsCall{values: map[string][]string{}}
 	var words []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
@@ -100,17 +196,19 @@ func parseAWS(args []string) (awsCall, string) {
 			words = append(words, a)
 			continue
 		}
-		name, _, joined := strings.Cut(a, "=")
+		name, value, joined := strings.Cut(a, "=")
 		c.flags = append(c.flags, name)
 		if len(words) < 2 && !awsGlobalValueFlags[name] && !awsBoolFlags[name] && awsTokenFlags[name] == "" {
 			return c, fmt.Sprintf("%s before the operation is not a global flag the broker knows", name)
 		}
 		if !joined && !awsBoolFlags[name] && !strings.HasPrefix(name, "--no-") && i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") {
 			i++
+			value = args[i]
 			if path, ok := fileInput(args[i]); ok {
 				c.files = append(c.files, path)
 			}
 		}
+		c.values[name] = append(c.values[name], value)
 	}
 	if len(words) > 0 {
 		c.service = words[0]
@@ -132,32 +230,55 @@ func fileInput(word string) (string, bool) {
 }
 
 // awsRefusal is why the broker will not run aws with args, or "" when
-// args is a read. A local path is checked apart, by awsLocalPaths.
-func awsRefusal(args []string) string {
+// args is a read or a change cfg names. For a change it also returns the
+// grant, whose account the broker checks before it runs. A local path is
+// checked apart, by awsLocalPaths.
+func awsRefusal(args []string, cfg awsConfig) (string, *awsGrant) {
 	c, why := parseAWS(args)
 	if why != "" {
-		return why
+		return why, nil
 	}
 	for _, f := range c.flags {
 		if why := awsTokenFlags[f]; why != "" {
-			return why
+			return why, nil
 		}
 		if word, _, _ := strings.Cut(strings.TrimPrefix(f, "--"), "-"); awsChangeWords[word] {
-			return fmt.Sprintf("%s changes the account; the operator runs it outside the Session", f)
+			return fmt.Sprintf("%s changes the account; the operator runs it outside the Session", f), nil
 		}
 	}
 	switch {
 	case c.service == "" || c.service == "help" || c.op == "help" || len(c.positional) == 1 && c.positional[0] == "help":
-		return ""
+		return "", nil
 	case awsLoginCommands[c.service] && !(c.service == "configure" && c.op == "list-profiles" && len(c.positional) == 0):
 		return fmt.Sprintf("aws %s signs in or writes ~/.aws, and this Session has no desktop for a browser sign-in and cannot write ~/.aws; "+
-			"the operator runs aws login in their own terminal, and the Session then reads with aws --profile <name>", c.service)
+			"the operator runs aws login in their own terminal, and the Session then reads with aws --profile <name>", c.service), nil
 	case c.service == "s3":
-		return s3Refusal(c)
+		return s3Refusal(c, cfg)
 	case c.service == "ssm" && (c.op == "start-session" || c.op == "send-command"):
-		return fmt.Sprintf("ssm %s is a shell on the operator's machines, not a read", c.op)
+		return fmt.Sprintf("ssm %s is a shell on the operator's machines, not a read", c.op), nil
+	case c.service == "ecs" && c.op == "run-task":
+		return cfg.taskRefusal(c)
 	}
-	return awsOpRefusal(c)
+	return awsOpRefusal(c), nil
+}
+
+// taskRefusal is why ecs run-task is not a task an [[aws.task]] entry
+// names, or that entry's grant. The cluster, the task family, and the
+// profile are the boundary; the network and overrides are the caller's.
+func (cfg awsConfig) taskRefusal(c awsCall) (string, *awsGrant) {
+	cluster, _ := c.one("--cluster")
+	def, _ := c.one("--task-definition")
+	profile, _ := c.one("--profile")
+	family, rev, revised := strings.Cut(def, ":")
+	if len(c.values["--cli-input-json"])+len(c.values["--cli-input-yaml"]) == 0 && (!revised || awsRevisionRE.MatchString(rev)) {
+		for _, t := range cfg.Tasks {
+			if cluster == t.Cluster && family == t.Family && profile == t.Profile {
+				return "", &awsGrant{what: "ecs task " + t.Family + " on " + t.Cluster, profile: t.Profile, account: t.Account}
+			}
+		}
+	}
+	return "ecs run-task runs only with --cluster, --task-definition <family>[:<revision>], and --profile, each given once, " +
+		"that one [[aws.task]] entry in the harness config names; the operator runs any other task outside the Session", nil
 }
 
 // awsOpRefusal judges a service operation by its name.
@@ -176,44 +297,67 @@ func awsOpRefusal(c awsCall) string {
 	return fmt.Sprintf("%s %s is not a get, list, describe, or head read, and the broker refuses what it cannot tell only reads", c.service, c.op)
 }
 
-// s3Refusal allows s3 ls, and s3 cp and s3 sync from a bucket to a local
-// path or, for cp, to stdout.
-func s3Refusal(c awsCall) string {
+// s3Refusal allows s3 ls, s3 cp and s3 sync from a bucket to a local
+// path or, for cp, to stdout, and an upload cfg names.
+func s3Refusal(c awsCall, cfg awsConfig) (string, *awsGrant) {
 	switch c.op {
 	case "ls":
-		return ""
+		return "", nil
 	case "mb", "rb", "rm", "mv":
-		return fmt.Sprintf("s3 %s changes the account; the operator runs it outside the Session", c.op)
+		return fmt.Sprintf("s3 %s changes the account; the operator runs it outside the Session", c.op), nil
 	case "cp", "sync":
 	default:
-		return fmt.Sprintf("s3 %s is not a read; the broker runs s3 ls, cp, and sync from a bucket", c.op)
+		return fmt.Sprintf("s3 %s is not a read; the broker runs s3 ls, cp, and sync from a bucket", c.op), nil
 	}
 	if len(c.positional) != 2 {
-		return fmt.Sprintf("s3 %s takes a source and a destination", c.op)
+		return fmt.Sprintf("s3 %s takes a source and a destination", c.op), nil
 	}
 	src, dst := c.positional[0], c.positional[1]
 	switch {
 	case strings.HasPrefix(dst, "s3://"):
-		return fmt.Sprintf("s3 %s to %s uploads to a bucket; the operator runs it outside the Session", c.op, dst)
+		return cfg.uploadRefusal(c, src, dst)
 	case !strings.HasPrefix(src, "s3://"):
-		return fmt.Sprintf("s3 %s reads only from an s3:// source", c.op)
+		return fmt.Sprintf("s3 %s reads only from an s3:// source", c.op), nil
 	case dst == "-" && c.op == "sync":
-		return "s3 sync needs a local directory"
+		return "s3 sync needs a local directory", nil
 	}
-	return ""
+	return "", nil
+}
+
+// uploadRefusal is why s3 cp or sync from src to dst, an s3:// URL, is not
+// an upload an [[aws.upload]] entry names, or that entry's grant.
+func (cfg awsConfig) uploadRefusal(c awsCall, src, dst string) (string, *awsGrant) {
+	if strings.HasPrefix(src, "s3://") || src == "-" {
+		return fmt.Sprintf("s3 %s to %s uploads only a local file or directory inside the Session", c.op, dst), nil
+	}
+	profile, _ := c.one("--profile")
+	for _, u := range cfg.Uploads {
+		key, ok := strings.CutPrefix(dst, "s3://"+u.Bucket+"/"+u.Prefix)
+		if !ok || key != "" && !cleanS3Key(key) {
+			continue
+		}
+		if profile != u.Profile {
+			return fmt.Sprintf("s3 %s to %s needs --profile %s, given once", c.op, dst, u.Profile), nil
+		}
+		return "", &awsGrant{what: "upload to s3://" + u.Bucket + "/" + u.Prefix, profile: u.Profile, account: u.Account, source: src}
+	}
+	return fmt.Sprintf("s3 %s to %s uploads to a bucket prefix no [[aws.upload]] entry in the harness config names; "+
+		"the operator runs it outside the Session", c.op, dst), nil
 }
 
 // awsLocalPaths are the words of args that name a local file: a file://
-// input, the destination of s3 cp or sync, and any other word after a
-// service operation that is not a flag's value, such as s3api
-// get-object's outfile.
+// input, the local source or destination of s3 cp or sync, and any other
+// word after a service operation that is not a flag's value, such as
+// s3api get-object's outfile.
 func awsLocalPaths(args []string) []string {
 	c, _ := parseAWS(args)
 	out := c.files
 	switch {
 	case c.service == "s3" && (c.op == "cp" || c.op == "sync") && len(c.positional) == 2:
-		if dst := c.positional[1]; dst != "-" {
-			out = append(out, dst)
+		for _, p := range c.positional {
+			if p != "-" && !strings.HasPrefix(p, "s3://") {
+				out = append(out, p)
+			}
 		}
 	case c.service != "s3":
 		for _, p := range c.positional {
@@ -236,23 +380,68 @@ func (s *Session) awsWritable() []string {
 // or "".
 func (s *Session) awsPathRefusal(args []string, dir, home string) string {
 	for _, p := range awsLocalPaths(args) {
-		path := p
-		if rest, ok := strings.CutPrefix(path, "~"); ok {
-			path = home + rest
-		}
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(dir, path)
-		}
-		real := resolveExisting(filepath.Clean(path))
-		inside := false
-		for _, root := range s.awsWritable() {
-			inside = inside || within(root, real)
-		}
-		if !inside {
+		if !s.awsInside(awsResolve(p, dir, home)) {
 			return fmt.Sprintf("%s is outside this Session's scratch, build, and worktree directories, where aws may write", p)
 		}
 	}
 	return ""
+}
+
+// awsResolve is the local path p resolved from dir, with ~ as home and
+// symlinks resolved as far as the path exists.
+func awsResolve(p, dir, home string) string {
+	if rest, ok := strings.CutPrefix(p, "~"); ok {
+		p = home + rest
+	}
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(dir, p)
+	}
+	return resolveExisting(filepath.Clean(p))
+}
+
+// awsInside reports whether real, a resolved path, is inside the Session's
+// scratch, build, or worktree directory.
+func (s *Session) awsInside(real string) bool {
+	for _, root := range s.awsWritable() {
+		if within(root, real) {
+			return true
+		}
+	}
+	return false
+}
+
+// awsTreeRefusal is why the upload source root, already inside the
+// Session, holds a symlink that leads out of it, which aws would follow
+// and upload, or "". A symlink to a directory inside is walked too.
+func (s *Session) awsTreeRefusal(root string) string {
+	seen := map[string]bool{}
+	var why string
+	var walk func(string)
+	walk = func(dir string) {
+		if seen[dir] {
+			return
+		}
+		seen[dir] = true
+		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if why != "" {
+				return filepath.SkipAll
+			}
+			if err != nil || d.Type()&fs.ModeSymlink == 0 {
+				return nil
+			}
+			real := resolveExisting(path)
+			if !s.awsInside(real) {
+				why = fmt.Sprintf("%s is a symlink out of this Session's scratch, build, and worktree directories, and aws would upload what it leads to", path)
+				return filepath.SkipAll
+			}
+			if info, err := os.Stat(real); err == nil && info.IsDir() {
+				walk(real)
+			}
+			return nil
+		})
+	}
+	walk(root)
+	return why
 }
 
 // resolveExisting is path with symlinks resolved in its longest existing
@@ -271,12 +460,14 @@ func resolveExisting(path string) string {
 	}
 }
 
-// aws runs one aws read for the Session outside its sandbox, with the
-// operator's environment and home, so aws reads ~/.aws there and the
-// Session never sees it. It returns aws's stdout, stderr, and exit
-// status. A login, a change, a credential, or a local path outside the
-// Session is refused and aws is not started. The request is a run Step
-// whose detail is the command line; a read is verified.
+// aws runs one aws read, or an upload or ECS task the harness config
+// names, for the Session outside its sandbox, with the operator's
+// environment and home, so aws reads ~/.aws there and the Session never
+// sees it. It returns aws's stdout, stderr, and exit status. A login,
+// another change, a credential, a local path outside the Session, or an
+// upload or task whose profile is not the configured account is refused
+// and aws is not started. The request is a run Step whose detail is the
+// command line; a read is verified, and an upload or task is reversible.
 func (b *Broker) aws(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
 	detail := strings.Join(append([]string{"aws"}, req.Args...), " ")
 	refuse := func(why string, code int) int {
@@ -287,29 +478,75 @@ func (b *Broker) aws(s *Session, req brokerwire.Request, stdout, stderr io.Write
 		return code
 	}
 	dir := or(req.Dir, s.Worktree)
-	why := awsRefusal(req.Args)
+	why, grant := awsRefusal(req.Args, b.Config.AWS)
 	if why == "" {
 		why = s.awsPathRefusal(req.Args, dir, b.Host.Home)
+	}
+	if why == "" && grant != nil && grant.source != "" {
+		why = s.awsTreeRefusal(awsResolve(grant.source, dir, b.Host.Home))
 	}
 	if why != "" {
 		return refuse(detail+": "+why+"; the broker does not run it", 1)
 	}
-	code, err := b.runAWS(s, req.Args, dir, stdout, stderr)
+	checks, kind, hidden := []Check{{Name: "aws", Result: "allowed"}}, leverVerified, []string(nil)
+	if grant != nil {
+		account, err := b.awsAccount(s, grant.profile, dir)
+		if err == nil && account != grant.account {
+			err = fmt.Errorf("--profile %s is account %s, not the account %s the harness config names", grant.profile, account, grant.account)
+		}
+		if err != nil {
+			return refuse(detail+": "+err.Error()+"; the broker does not run it", 1)
+		}
+		checks = []Check{{Name: "aws", Result: "allowed", Detail: grant.what}, {Name: "account", Result: "passed", Detail: account}}
+		kind, hidden = leverReversible, b.Host.awsHidden()
+	}
+	code, err := b.runAWS(s, req.Args, dir, hidden, stdout, stderr)
 	if err != nil {
 		return refuse(err.Error(), 127)
 	}
-	checks := []Check{{Name: "aws", Result: "allowed"}, exitCheck(code), lever(leverVerified)}
+	checks = append(checks, exitCheck(code), lever(kind))
 	if err := recordStep(s.ID, "run", "executed", detail, checks); err != nil {
 		fmt.Fprintf(stderr, "c3po: broker: record: %s\n", err)
 	}
 	return code
 }
 
+// awsAccount is the account aws sts get-caller-identity reports for
+// profile, run like any aws read.
+func (b *Broker) awsAccount(s *Session, profile, dir string) (string, error) {
+	var out, errOut bytes.Buffer
+	code, err := b.runAWS(s, []string{"sts", "get-caller-identity", "--profile", profile, "--output", "json"}, dir, nil, &out, &errOut)
+	if err != nil {
+		return "", err
+	}
+	if code != 0 {
+		return "", fmt.Errorf("aws sts get-caller-identity --profile %s failed with exit %d: %s", profile, code, strings.TrimSpace(errOut.String()))
+	}
+	var id struct{ Account string }
+	if err := json.Unmarshal(out.Bytes(), &id); err != nil || id.Account == "" {
+		return "", fmt.Errorf("aws sts get-caller-identity --profile %s printed no account", profile)
+	}
+	return id.Account, nil
+}
+
+// awsHidden is every path the Host hides from a sandbox except ~/.aws,
+// which aws reads. An upload or task runs with them hidden, so a symlink
+// swapped in after the broker looked cannot upload them.
+func (h Host) awsHidden() []string {
+	var out []string
+	for _, p := range h.Hidden() {
+		if p != filepath.Join(h.Home, ".aws") {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // runAWS runs the aws on the operator's PATH with argv in dir, stdin
 // empty and no pager, behind a Landlock fence that lets it write only the
 // Session's scratch, build, and worktree and the CLI's own ~/.aws caches.
-// It reads everything else, ~/.aws among it.
-func (b *Broker) runAWS(s *Session, argv []string, dir string, stdout, stderr io.Writer) (int, error) {
+// It reads everything else but hidden, ~/.aws among it.
+func (b *Broker) runAWS(s *Session, argv []string, dir string, hidden []string, stdout, stderr io.Writer) (int, error) {
 	env := append(operatorEnv(b.Env), "AWS_PAGER=")
 	bin, err := agentBinary("aws", envValue(env, "PATH"))
 	if err != nil {
@@ -317,6 +554,7 @@ func (b *Broker) runAWS(s *Session, argv []string, dir string, stdout, stderr io
 	}
 	fence, err := json.Marshal(landlock.Policy{
 		Writable: append(s.awsWritable(), filepath.Join(b.Host.Home, ".aws")),
+		Hidden:   hidden,
 		Devices:  devices,
 	})
 	if err != nil {

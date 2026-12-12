@@ -8,17 +8,24 @@ import (
 	"testing"
 )
 
-// fakeAWS is the aws on the broker's PATH. It records each run, says
-// whether it sees the Session, the home it reads, the profiles there, and a
-// session-supplied secret, tries to write the home outside ~/.aws, and
-// writes an object for s3 cp.
+// fakeAWS is the aws on the broker's PATH. It records each run, answers
+// sts get-caller-identity --profile <p> with the account in
+// ~/.aws/account-<p>, says whether it sees the Session, the home it reads,
+// the profiles there, and a session-supplied secret, tries to write the
+// home outside ~/.aws, and writes an object for a download with s3 cp.
 const fakeAWS = `#!/bin/sh
 echo "$*" >> "$HOME/.aws/runs"
+if [ "$1 $2 $3" = "sts get-caller-identity --profile" ]; then
+	echo "{\"Account\": \"$(cat "$HOME/.aws/account-$4")\"}"
+	exit 0
+fi
 echo "broker=${C3PO_BROKER:-none} home=$HOME secret=${AWS_SECRET_ACCESS_KEY:-none}"
 echo "config=$(cat "$HOME/.aws/config")"
+echo "ssh=$(cat "$HOME/.ssh/id_ed25519" 2>/dev/null || echo hidden)"
 if (: > "$HOME/escaped") 2>/dev/null; then echo escaped=yes; else echo escaped=no; fi
-case "$1 $2" in
-"s3 cp") echo object > "$4" ;;
+case "$1 $2 $4" in
+"s3 cp s3://"*) ;;
+"s3 cp "*) echo object > "$4" ;;
 esac
 echo "fake aws $*"
 `
@@ -164,7 +171,7 @@ func TestAWSRefusal(t *testing.T) {
 		"s3 ls s3://b/p --recursive", "s3 cp s3://b/k out.csv --profile ade", "s3 cp s3://b/k -", "s3 sync s3://b/p ./data --exclude *.tmp",
 		"ec2 describe-instances --instance-ids i-1 i-2", "logs get-log-events --log-group-name /aws/lambda/x --log-stream-name s",
 		"ssm get-parameter --name /prod/db --with-decryption", "s3api head-object --bucket b --key k", "iam list-roles --starting-token t"} {
-		if why := awsRefusal(strings.Fields(line)); why != "" {
+		if why, _ := awsRefusal(strings.Fields(line), awsConfig{}); why != "" {
 			t.Errorf("%q refused: %s", line, why)
 		}
 	}
@@ -177,11 +184,11 @@ func TestAWSRefusal(t *testing.T) {
 		"sts assume-role --role-arn r", "sts get-session-token", "ecr get-login-password", "eks get-token --cluster-name c",
 		"kms decrypt --ciphertext-blob x", "ec2 describe-instances --endpoint-url http://x", "--debug sts get-caller-identity",
 		"--frob ec2 describe-instances", "ec2 describe-instances --run-x", "ec2"} {
-		if awsRefusal(strings.Fields(line)) == "" {
+		if why, _ := awsRefusal(strings.Fields(line), awsConfig{}); why == "" {
 			t.Errorf("%q was not refused", line)
 		}
 	}
-	if why := awsRefusal([]string{"login"}); strings.Contains(why, "root") {
+	if why, _ := awsRefusal([]string{"login"}, awsConfig{}); strings.Contains(why, "root") {
 		t.Errorf("the login refusal blames ownership: %s", why)
 	}
 }
@@ -206,9 +213,282 @@ func TestSessionEnvHasNoAWSCredential(t *testing.T) {
 }
 
 func TestPromptNamesAWS(t *testing.T) {
-	for _, fact := range []string{"`aws --profile <name> ...`", "the operator's AWS profiles", "you do not read `~/.aws`", "`aws login` is run by the operator in their own terminal"} {
+	for _, fact := range []string{"`aws --profile <name> ...`", "the operator's AWS profiles", "you do not read `~/.aws`", "`aws login` is run by the operator in their own terminal",
+		"An upload and `ecs run-task` run only when the operator's harness config names that bucket prefix or that cluster and task family, and the profile's account matches.",
+		"Every other upload and every other `run` stay refused.", "Inside a session, `aws` is the shim even when `~/.local/bin` is also on `PATH`."} {
 		if !strings.Contains(agentPrompt, fact) {
 			t.Errorf("the prompt does not say %q", fact)
+		}
+	}
+}
+
+// awsGrantConfig is the harness config the upload and task tests load: an
+// upload prefix and a task for the profile rebuild, and an upload prefix
+// for the profile other, whose fake identity is another account.
+const awsGrantConfig = `
+[[aws.upload]]
+profile = "rebuild"
+account = "490164024017"
+bucket = "rebuild-uploads-386c363"
+prefix = "legacy-import/"
+
+[[aws.upload]]
+profile = "other"
+account = "490164024017"
+bucket = "rebuild-uploads-386c363"
+prefix = "other-import/"
+
+[[aws.task]]
+profile = "rebuild"
+account = "490164024017"
+cluster = "ade-rebuild"
+family = "ade-rebuild-api"
+
+[[aws.task]]
+profile = "other"
+account = "490164024017"
+cluster = "other-cluster"
+family = "ade-rebuild-api"
+`
+
+// awsGrantWorld is awsWorld with awsGrantConfig loaded from a temp config
+// file, the fake identities of rebuild and other, and a Session whose
+// scratch holds legacy/a.csv.
+func awsGrantWorld(t *testing.T) (*world, *Session, string) {
+	t.Helper()
+	w, runs := awsWorld(t)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeFile(t, path, awsGrantConfig)
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.broker.Config.AWS = cfg.AWS
+	writeFile(t, filepath.Join(w.home, ".aws", "account-rebuild"), "490164024017\n")
+	writeFile(t, filepath.Join(w.home, ".aws", "account-other"), "111111111111\n")
+	s := w.session()
+	writeFile(t, filepath.Join(s.Scratch, "legacy", "a.csv"), "id\n1\n")
+	return w, s, runs
+}
+
+// An upload to the configured prefix, --dryrun too, runs after the
+// identity check, and its Step is reversible with the account checked.
+func TestAWSConfiguredUploadRuns(t *testing.T) {
+	needLandlock(t)
+	w, s, runs := awsGrantWorld(t)
+	src := filepath.Join(s.Scratch, "legacy")
+	sync := []string{"s3", "sync", src, "s3://rebuild-uploads-386c363/legacy-import/", "--profile", "rebuild"}
+	dry := []string{"s3", "cp", "legacy/a.csv", "s3://rebuild-uploads-386c363/legacy-import/a.csv", "--dryrun", "--profile", "rebuild"}
+	for _, args := range [][]string{sync, dry} {
+		if out, code := w.inside(s, s.Scratch, append([]string{"aws"}, args...)...); code != 0 || !strings.Contains(out, "fake aws "+strings.Join(args, " ")) || !strings.Contains(out, "ssh=hidden") {
+			t.Fatalf("%v: %d %s", args, code, out)
+		}
+	}
+	identity := "sts get-caller-identity --profile rebuild --output json\n"
+	if got, want := readFile(t, runs), identity+strings.Join(sync, " ")+"\n"+identity+strings.Join(dry, " ")+"\n"; got != want {
+		t.Fatalf("aws ran %q, want %q", got, want)
+	}
+	checks, err := stepChecks(s.ID, "run")
+	if err != nil || len(checks) != 8 || checks[1] != (Check{Name: "account", Result: "passed", Detail: "490164024017"}) || checks[3] != lever(leverReversible) {
+		t.Fatalf("checks: %+v %v", checks, err)
+	}
+}
+
+// An upload to another bucket or prefix, from outside the Session, through
+// a symlink out of it, or with the wrong profile does not start aws.
+func TestAWSUploadOutsideTheConfigIsRefused(t *testing.T) {
+	needLandlock(t)
+	w, s, runs := awsGrantWorld(t)
+	src := filepath.Join(s.Scratch, "legacy")
+	writeFile(t, filepath.Join(s.Scratch, "leaky", "a.csv"), "id\n")
+	if err := os.Symlink(filepath.Join(w.home, ".ssh"), filepath.Join(s.Scratch, "leaky", "keys")); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"s3", "sync", src, "s3://another-bucket/legacy-import/", "--profile", "rebuild"},
+		{"s3", "sync", src, "s3://rebuild-uploads-386c363/elsewhere/", "--profile", "rebuild"},
+		{"s3", "sync", src, "s3://rebuild-uploads-386c363/legacy-import/../elsewhere/", "--profile", "rebuild"},
+		{"s3", "sync", src, "s3://rebuild-uploads-386c363/legacy-import/", "--profile", "other"},
+		{"s3", "sync", src, "s3://rebuild-uploads-386c363/legacy-import/"},
+		{"s3", "sync", filepath.Join(w.home, ".ssh"), "s3://rebuild-uploads-386c363/legacy-import/", "--profile", "rebuild"},
+		{"s3", "sync", filepath.Join(s.Scratch, "leaky"), "s3://rebuild-uploads-386c363/legacy-import/", "--profile", "rebuild"},
+		{"s3", "cp", "s3://another-bucket/k", "s3://rebuild-uploads-386c363/legacy-import/k", "--profile", "rebuild"},
+		{"s3", "sync", src, "s3://rebuild-uploads-386c363/legacy-import/", "--profile", "rebuild", "--delete"},
+		{"s3", "mv", src + "/a.csv", "s3://rebuild-uploads-386c363/legacy-import/a.csv", "--profile", "rebuild"},
+	} {
+		awsRefused(t, w, s, args)
+	}
+	if _, err := os.Stat(runs); !os.IsNotExist(err) {
+		t.Fatalf("aws ran for a refusal: %q", readFile(t, runs))
+	}
+}
+
+// awsRefused runs aws args in s and fails unless the broker refused it.
+func awsRefused(t *testing.T, w *world, s *Session, args []string) {
+	t.Helper()
+	out, code := w.inside(s, s.Scratch, append([]string{"aws"}, args...)...)
+	if code == 0 || !strings.Contains(out, "does not run it") || strings.Contains(out, "fake aws") {
+		t.Fatalf("%v: %d %s", args, code, out)
+	}
+}
+
+// A profile whose identity is another account runs only the identity
+// check, for an upload and for a task.
+func TestAWSOtherAccountIsRefused(t *testing.T) {
+	needLandlock(t)
+	w, s, runs := awsGrantWorld(t)
+	upload := []string{"s3", "sync", filepath.Join(s.Scratch, "legacy"), "s3://rebuild-uploads-386c363/other-import/", "--profile", "other"}
+	task := []string{"ecs", "run-task", "--cluster", "other-cluster", "--task-definition", "ade-rebuild-api", "--profile", "other"}
+	for _, args := range [][]string{upload, task} {
+		out, _ := w.inside(s, s.Scratch, append([]string{"aws"}, args...)...)
+		if !strings.Contains(out, "--profile other is account 111111111111, not the account 490164024017") {
+			t.Fatalf("%v: %s", args, out)
+		}
+		awsRefused(t, w, s, args)
+	}
+	identity := "sts get-caller-identity --profile other --output json\n"
+	if got := readFile(t, runs); got != strings.Repeat(identity, 4) {
+		t.Fatalf("aws ran %q", got)
+	}
+	if n, err := countWhere("harness_check", "session_id = "+q(s.ID)+" AND name = 'aws' AND result = 'refused'"); err != nil || n != 4 {
+		t.Fatalf("refused checks %d: %v", n, err)
+	}
+}
+
+// ecs run-task for the configured cluster and family runs with the
+// script's other flags; another cluster, family, start-task, stop-task,
+// run-instances, and ssm start-session do not start aws.
+func TestAWSConfiguredTaskRuns(t *testing.T) {
+	needLandlock(t)
+	w, s, runs := awsGrantWorld(t)
+	task := []string{"ecs", "run-task", "--cluster", "ade-rebuild", "--task-definition", "ade-rebuild-api:7", "--launch-type", "FARGATE",
+		"--network-configuration", "awsvpcConfiguration={subnets=[subnet-1],assignPublicIp=DISABLED}",
+		"--overrides", `{"containerOverrides":[{"name":"api","command":["npm","run","import:legacy"]}]}`, "--region", "ap-south-1", "--profile", "rebuild"}
+	for _, args := range [][]string{
+		{"ecs", "run-task", "--cluster", "another", "--task-definition", "ade-rebuild-api", "--profile", "rebuild"},
+		{"ecs", "run-task", "--cluster", "ade-rebuild", "--task-definition", "another-family", "--profile", "rebuild"},
+		{"ecs", "run-task", "--cluster", "ade-rebuild", "--task-definition", "arn:aws:ecs:ap-south-1:490164024017:task-definition/ade-rebuild-api:7", "--profile", "rebuild"},
+		{"ecs", "run-task", "--cluster", "ade-rebuild", "--task-definition", "ade-rebuild-api"},
+		{"ecs", "start-task", "--cluster", "ade-rebuild", "--task-definition", "ade-rebuild-api", "--container-instances", "c", "--profile", "rebuild"},
+		{"ecs", "stop-task", "--cluster", "ade-rebuild", "--task", "t", "--profile", "rebuild"},
+		{"ec2", "run-instances", "--image-id", "ami-1", "--profile", "rebuild"},
+		{"ssm", "start-session", "--target", "i-1", "--profile", "rebuild"},
+	} {
+		awsRefused(t, w, s, args)
+	}
+	if _, err := os.Stat(runs); !os.IsNotExist(err) {
+		t.Fatalf("aws ran for a refusal: %q", readFile(t, runs))
+	}
+	if out, code := w.inside(s, s.Scratch, append([]string{"aws"}, task...)...); code != 0 || !strings.Contains(out, "fake aws ecs run-task --cluster ade-rebuild") {
+		t.Fatalf("run-task: %d %s", code, out)
+	}
+	if got := readFile(t, runs); got != "sts get-caller-identity --profile rebuild --output json\n"+strings.Join(task, " ")+"\n" {
+		t.Fatalf("aws ran %q", got)
+	}
+	if n, err := countWhere("harness_step", "session_id = "+q(s.ID)+" AND action = 'run' AND outcome = 'executed' AND detail = "+q("aws "+strings.Join(task, " "))); err != nil || n != 1 {
+		t.Fatalf("step %d %v", n, err)
+	}
+}
+
+// With no [[aws.upload]] or [[aws.task]], an upload and run-task are
+// refused as before and aws never starts.
+func TestAWSWithNoEntryRefusesUploadAndTask(t *testing.T) {
+	needLandlock(t)
+	w, runs := awsWorld(t)
+	writeFile(t, filepath.Join(w.home, ".aws", "account-rebuild"), "490164024017\n")
+	s := w.session()
+	writeFile(t, filepath.Join(s.Scratch, "legacy", "a.csv"), "id\n")
+	for _, args := range [][]string{
+		{"s3", "sync", filepath.Join(s.Scratch, "legacy"), "s3://rebuild-uploads-386c363/legacy-import/", "--profile", "rebuild"},
+		{"s3", "cp", filepath.Join(s.Scratch, "legacy", "a.csv"), "s3://rebuild-uploads-386c363/legacy-import/a.csv", "--dryrun", "--profile", "rebuild"},
+		{"ecs", "run-task", "--cluster", "ade-rebuild", "--task-definition", "ade-rebuild-api", "--profile", "rebuild"},
+	} {
+		awsRefused(t, w, s, args)
+	}
+	if _, err := os.Stat(runs); !os.IsNotExist(err) {
+		t.Fatalf("aws ran for a refusal: %q", readFile(t, runs))
+	}
+}
+
+func TestAWSConfigCheck(t *testing.T) {
+	good := awsUpload{Profile: "p", Account: "490164024017", Bucket: "b-1", Prefix: "x/"}
+	task := awsTask{Profile: "p", Account: "490164024017", Cluster: "c", Family: "f"}
+	if err := (awsConfig{Uploads: []awsUpload{good}, Tasks: []awsTask{task}}).check(); err != nil {
+		t.Fatal(err)
+	}
+	bad := []awsConfig{
+		{Uploads: []awsUpload{{Profile: "p", Account: "490164024017", Bucket: "b-1"}}},
+		{Uploads: []awsUpload{{Profile: "p", Account: "4901", Bucket: "b-1", Prefix: "x/"}}},
+		{Uploads: []awsUpload{{Profile: "p", Account: "490164024017", Bucket: "B_1", Prefix: "x/"}}},
+		{Uploads: []awsUpload{{Profile: "p", Account: "490164024017", Bucket: "b-1", Prefix: "x"}}},
+		{Uploads: []awsUpload{{Profile: "p", Account: "490164024017", Bucket: "b-1", Prefix: "x/../"}}},
+		{Uploads: []awsUpload{{Profile: "p", Account: "490164024017", Bucket: "b-1", Prefix: "/"}}},
+		{Tasks: []awsTask{{Profile: "p", Account: "490164024017", Cluster: "c"}}},
+		{Tasks: []awsTask{{Profile: "p", Account: "490164024017", Cluster: "c", Family: "f:3"}}},
+	}
+	for _, c := range bad {
+		if err := c.check(); err == nil {
+			t.Errorf("%+v was not refused", c)
+		}
+	}
+}
+
+// A script started with a PATH that puts the real aws first, as after a
+// bashrc prepends ~/.local/bin, finds the Session's shim once bash sources
+// BASH_ENV; without BASH_ENV it would find the real aws.
+func TestAScriptFindsTheAWSShimFirst(t *testing.T) {
+	w := newWorld(t)
+	s := w.session()
+	local := t.TempDir()
+	writeFile(t, filepath.Join(local, "aws"), "#!/bin/sh\necho real aws\n")
+	if err := os.Chmod(filepath.Join(local, "aws"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(t.TempDir(), "script.sh")
+	writeFile(t, script, "command -v aws\n")
+	env := s.agentEnv([]string{"PATH=/usr/bin:/bin", "BASH_ENV=/elsewhere", "ENV=/elsewhere"}, nil, nil)
+	file := filepath.Join(s.bin(), pathFile)
+	if envValue(env, "BASH_ENV") != file || envValue(env, "ENV") != file || !strings.HasPrefix(envValue(env, "PATH"), s.bin()+":") {
+		t.Fatalf("env: %v", env)
+	}
+	if info, err := os.Stat(file); err != nil || info.Mode()&0o111 != 0 {
+		t.Fatalf("%s: %v %v", file, info, err)
+	}
+	prepended := "PATH=" + local + ":" + envValue(env, "PATH")
+	for _, c := range []struct{ bashEnv, want string }{{file, filepath.Join(s.bin(), "aws")}, {"", filepath.Join(local, "aws")}} {
+		cmd := exec.Command("bash", script)
+		cmd.Env = append(append([]string{}, env...), prepended, "BASH_ENV="+c.bashEnv)
+		out, err := cmd.CombinedOutput()
+		if err != nil || strings.TrimSpace(string(out)) != c.want {
+			t.Fatalf("BASH_ENV=%q: %v %q, want %s", c.bashEnv, err, out, c.want)
+		}
+	}
+}
+
+func TestAWSGrant(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeFile(t, path, awsGrantConfig)
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"s3 sync legacy s3://rebuild-uploads-386c363/legacy-import/ --profile rebuild",
+		"--profile rebuild s3 cp a.csv s3://rebuild-uploads-386c363/legacy-import/x/a.csv --dryrun",
+		"ecs run-task --cluster ade-rebuild --task-definition ade-rebuild-api --profile rebuild",
+		"ecs run-task --cluster=ade-rebuild --task-definition=ade-rebuild-api:12 --profile=rebuild --launch-type FARGATE --count 1"} {
+		if why, grant := awsRefusal(strings.Fields(line), cfg.AWS); why != "" || grant == nil || grant.profile != "rebuild" || grant.account != "490164024017" {
+			t.Errorf("%q: %q %+v", line, why, grant)
+		}
+	}
+	for _, line := range []string{"s3 sync legacy s3://rebuild-uploads-386c363/legacy-import --profile rebuild",
+		"s3 sync legacy s3://rebuild-uploads-386c363/legacy-import/ --profile rebuild --profile other",
+		"s3 sync legacy s3://rebuild-uploads-386c363/legacy-import//x --profile rebuild",
+		"s3 cp - s3://rebuild-uploads-386c363/legacy-import/a --profile rebuild",
+		"ecs run-task --cluster ade-rebuild --task-definition ade-rebuild-api:latest --profile rebuild",
+		"ecs run-task --cluster ade-rebuild --task-definition ade-rebuild-api --profile rebuild --cluster another",
+		"ecs run-task --cli-input-json file://t.json --cluster ade-rebuild --task-definition ade-rebuild-api --profile rebuild"} {
+		if why, grant := awsRefusal(strings.Fields(line), cfg.AWS); why == "" || grant != nil {
+			t.Errorf("%q was not refused", line)
 		}
 	}
 }
