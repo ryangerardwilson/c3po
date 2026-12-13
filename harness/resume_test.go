@@ -74,6 +74,22 @@ func TestGrokResumeReopensTheSessionWorktree(t *testing.T) {
 	}
 }
 
+func TestGrokResumeFindsTheCLISummary(t *testing.T) {
+	w := newWorld(t)
+	wt := filepath.Join(w.broker.Root, "sessions", "abc123", "worktree")
+	if _, err := git(w.repo, "worktree", "add", "--quiet", "-b", "c3po/abc123", wt, "HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	id := "01a26436-3e13-7e63-b139-f52573810479"
+	summary := filepath.Join(w.home, ".grok", "sessions", "encoded-cwd", id, "summary.json")
+	body := `{"info":{"id":"` + id + `","cwd":"` + wt + `"},"generated_title":"QA","updated_at":"2026-12-13T09:15:39.542388530Z","git_root_dir":"` + wt + `/"}` + "\n"
+	writeFile(t, summary, body)
+	got, ok, err := grokResumeWorktree(w.home, w.broker.Root, w.repo, []string{"--resume", id})
+	if err != nil || !ok || got != wt {
+		t.Fatalf("resume %q ok %v err %v", got, ok, err)
+	}
+}
+
 func TestGrokResumeRefusesASessionOutsideTheHarness(t *testing.T) {
 	w := newWorld(t)
 	meta := filepath.Join(w.home, ".grok", "agent-host", "sessions", "other")

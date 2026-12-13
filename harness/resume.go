@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // grokResume is what c3po grok --resume / -r / --continue / -c asks for.
@@ -166,6 +167,19 @@ func pickGrok(hits []grokHit, want grokResume) (grokHit, error) {
 }
 
 func grokHits(home string) ([]grokHit, error) {
+	old, err := grokHostHits(home)
+	if err != nil {
+		return nil, err
+	}
+	cur, err := grokCLIHits(home)
+	if err != nil {
+		return nil, err
+	}
+	return append(old, cur...), nil
+}
+
+// grokHostHits reads the older agent-host index, one meta.json per session.
+func grokHostHits(home string) ([]grokHit, error) {
 	dir := filepath.Join(home, ".grok", "agent-host", "sessions")
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
@@ -187,6 +201,79 @@ func grokHits(home string) ([]grokHit, error) {
 		out = append(out, grokHit{grokMeta: meta, Path: filepath.Clean(meta.Paths[0])})
 	}
 	return out, nil
+}
+
+// grokCLIHits reads the Grok CLI index: ~/.grok/sessions/<cwd>/<id>/summary.json.
+// The resume id Grok prints lives here, not in the agent-host index.
+func grokCLIHits(home string) ([]grokHit, error) {
+	root := filepath.Join(home, ".grok", "sessions")
+	workspaces, err := os.ReadDir(root)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []grokHit
+	for _, ws := range workspaces {
+		if !ws.IsDir() {
+			continue
+		}
+		sessions, err := os.ReadDir(filepath.Join(root, ws.Name()))
+		if err != nil {
+			continue
+		}
+		for _, s := range sessions {
+			if !s.IsDir() {
+				continue
+			}
+			body, err := os.ReadFile(filepath.Join(root, ws.Name(), s.Name(), "summary.json"))
+			if err != nil {
+				continue
+			}
+			if hit, ok := grokSummaryHit(body); ok {
+				out = append(out, hit)
+			}
+		}
+	}
+	return out, nil
+}
+
+type grokSummary struct {
+	Info struct {
+		ID  string `json:"id"`
+		Cwd string `json:"cwd"`
+	} `json:"info"`
+	Title   string `json:"generated_title"`
+	Summary string `json:"session_summary"`
+	Updated string `json:"updated_at"`
+	GitRoot string `json:"git_root_dir"`
+}
+
+func grokSummaryHit(body []byte) (grokHit, bool) {
+	var s grokSummary
+	if json.Unmarshal(body, &s) != nil || s.Info.ID == "" {
+		return grokHit{}, false
+	}
+	path := strings.TrimRight(s.Info.Cwd, "/")
+	if path == "" {
+		path = strings.TrimRight(s.GitRoot, "/")
+	}
+	if path == "" {
+		return grokHit{}, false
+	}
+	title := s.Title
+	if title == "" {
+		title = s.Summary
+	}
+	var updated int64
+	if t, err := time.Parse(time.RFC3339Nano, s.Updated); err == nil {
+		updated = t.UnixMilli()
+	}
+	return grokHit{
+		grokMeta: grokMeta{SessionID: s.Info.ID, Title: title, Updated: updated},
+		Path:     filepath.Clean(path),
+	}, true
 }
 
 func grokEligible(hit grokHit, root, repo string) bool {
