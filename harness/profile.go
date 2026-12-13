@@ -128,9 +128,6 @@ type Config struct {
 	Tesseract tesseractConfig `toml:"tesseract"`
 	// Root is the [root] table for root runs.
 	Root rootConfig `toml:"root"`
-	// AWS names the uploads, ECS tasks, SSM commands, and IAM role
-	// policies the broker runs for a Session.
-	AWS awsConfig `toml:"aws"`
 }
 
 // rootConfig is the [root] table. Agent is the agent a root run starts;
@@ -177,9 +174,9 @@ var (
 var desktopWordRE = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 
 // check refuses a [launcher] path that leaves the home or the worktree, a
-// [tesseract] split that would run anything but list desktop at once, a
-// [[task.promote]] rule checkPromote refuses, and an [aws] entry
-// awsConfig.check refuses.
+// [tesseract] split that would run anything but list desktop at once,
+// and a [[task.promote]] rule checkPromote refuses. An [aws] table from
+// c3po 5 is not decoded, so a config that still holds one loads.
 func (c Config) check() error {
 	if _, err := c.launcherPath(); err != nil {
 		return err
@@ -208,7 +205,7 @@ func (c Config) check() error {
 			return err
 		}
 	}
-	return c.AWS.check()
+	return nil
 }
 
 // launcherPath is the launcher script's path relative to the worktree and

@@ -41,8 +41,7 @@ func NewBroker() (*Broker, error) {
 	if run == "" {
 		run = filepath.Join(os.TempDir(), fmt.Sprintf("c3po-%d", host.UID))
 	}
-	return &Broker{ConfigFile: ConfigPath(host.Home),
-		Self: self, Host: host, Config: cfg, Env: os.Environ(),
+	return &Broker{Self: self, Host: host, Config: cfg, Env: os.Environ(),
 		Root:    filepath.Join(state, "c3po", "harness"),
 		Sockets: filepath.Join(run, "c3po", "harness"),
 	}, nil
@@ -210,42 +209,12 @@ the launcher's broker, from inside a Session, and its setup outside
     nebula crypt outside a Session, execs the real nebula
   c3po harness aws <args...>
     what the aws shim in a Session runs. Inside a Session the broker runs
-    the real aws outside the sandbox with the operator's environment and
-    home, so it reads the operator's ~/.aws profiles, and returns its
-    output and exit status; ~/.aws stays hidden from the Session, and the
-    Session passes --profile. aws writes only the Session's scratch, build,
-    and worktree and its own ~/.aws caches. Reads: help, sts, configure
-    list-profiles and get, sso list-accounts and list-account-roles,
-    cloudtrail lookup-events, get, list, describe, and head operations,
-    and s3 ls, and s3 cp and sync from a bucket to a local path inside the
-    Session.
-    An [[aws.upload]] entry (profile, account, bucket, prefix) in the
-    harness config lets s3 cp and sync, --dryrun too, upload from inside
-    the Session to s3://<bucket>/<prefix>... with --profile <profile>; an
-    [[aws.task]] entry (profile, account, cluster, family) lets ecs
-    run-task start <family>[:<revision>] on <cluster> with that profile;
-    an [[aws.command]] entry (profile, account, instance, document) lets
-    ssm send-command run <document> on --instance-ids <instance> alone,
-    with --parameters and --comment, and ssm get-command-invocation read
-    --instance-id <instance>; an [[aws.policy]] entry (profile, account,
-    role) with [[aws.policy.allow]] rows (action, resource, which may end
-    in * for a prefix) lets iam put-role-policy --role-name <role>
-    --policy-name <name> --policy-document <JSON or file://path in the
-    Session> run when every statement is Allow with only Sid, Effect,
-    Action, and Resource and every action and resource pair is one row;
-    the broker reads the document and passes aws the one it judged. Before
-    any of them the broker runs aws sts get-caller-identity --profile
-    <profile> and refuses unless the account matches. login, logout, the
-    rest of configure and sso, an operation starting with create, delete,
-    put, update, modify, terminate, stop, start, upload, deploy, invoke, or
-    run, iam attach-role-policy, --delete, s3 mb, rb, rm, and mv, ssm
-    start-session, any other send-command, get-command-invocation, or
-    put-role-policy, a credential-issuing operation or secret read such as
-    secretsmanager get-secret-value, --endpoint-url, --debug, any other
-    upload, and any other local path are refused; the operator runs aws
-    login in their own terminal. A read is verified, an upload, task,
-    command, or role policy reversible. Outside a Session this execs the
-    real aws
+    the operator's aws outside the sandbox with the operator's environment
+    and home, as their terminal would, so it reads the operator's ~/.aws
+    profiles, and returns its output and exit status; ~/.aws stays hidden
+    from the Session. The broker does not judge the command: every
+    subcommand, flag, and path runs, and the Step is reversible. Outside a
+    Session this execs the real aws
   c3po harness launcher
     ask the broker to stage this Session's worktree file
     .config/hypr/launch-chromium-devtools.sh, or [launcher] path in the
@@ -371,9 +340,9 @@ the launcher's broker, from inside a Session, and its setup outside
 each executed Step names its lever: verified when the broker checked the
 outcome (a merge whose checks passed on the merged result, a gh pr merge
 re-read as MERGED) or ran a fixed read-only command (a gh read or run
-watch, tesseract list desktop, a nebula crypt read, an aws read); reversible for a
+watch, tesseract list desktop, a nebula crypt read); reversible for a
 content-bearing change it did not judge (a commit on the Session's branch,
-a configured aws upload or ECS task,
+an aws command,
 a stage, an apply that kept a backup, gh pr create, a merge reversed after
 a failed check). After a launcher, tesseract, or gh stage the broker copies
 the apply line it printed to the operator's clipboard with wl-copy and the

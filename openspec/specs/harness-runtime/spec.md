@@ -322,56 +322,6 @@ A locked path that does not exist when the Session starts SHALL be created empty
 - **WHEN** a Session starts
 - **THEN** the agent SHALL NOT run and the start SHALL fail
 
-### Requirement: The broker runs AWS reads for a Session
-
-Each Session's bin SHALL hold an `aws` shim, beside the `nebula`, `gh`, and `tesseract` shims, that runs `c3po harness aws`. Inside a Session, `aws <args>` SHALL ask the broker with the operation `aws`. Outside a Session, `c3po harness aws` SHALL exec the real `aws`, resolved on PATH past the shims.
-
-The broker SHALL run the real `aws <args>` outside the Session's sandbox with the operator's environment and home, so the CLI reads the operator's `~/.aws` there, with stdin empty, and SHALL return its stdout, stderr, and exit status. It SHALL run it under a Landlock fence that lets it write only the Session's scratch, build, and worktree directories and `~/.aws`. The request SHALL carry only the arguments and the working directory, so no session-supplied credential reaches it, and `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, and `AWS_SHARED_CREDENTIALS_FILE` SHALL NOT be in any Session's environment. The broker SHALL NOT choose a profile: the Session passes `--profile`.
-
-These SHALL be reads: `help`, `--version`, `sts` operations other than those that issue a credential, `configure list-profiles`, `configure get <name>` for a name other than `aws_access_key_id`, `aws_secret_access_key`, and `aws_session_token`, `sso list-accounts`, `sso list-account-roles`, `cloudtrail lookup-events`, a service operation whose name starts with `get`, `list`, `describe`, or `head` and that does not issue a credential or return a secret, and `s3 ls`, `s3 cp`, and `s3 sync` from an `s3://` source to a local destination or, for `s3 cp`, to `-`. A flag whose name starts with a change word, such as `--start-from-head` or `--start-time`, SHALL NOT make a read a change. A read needs no entry in the harness config.
-
-The broker MUST refuse, without starting aws:
-- `login`, `logout`, `history`, `sso` other than `sso list-accounts` and `sso list-account-roles`, and `configure` other than `configure list-profiles` and `configure get`, saying that the operator runs `aws login` in their own terminal because the Session has no desktop. The refusal MUST NOT say that the config is root-owned.
-- An operation whose name starts with the word `create`, `delete`, `put`, `update`, `modify`, `terminate`, `stop`, `start`, `upload`, `deploy`, `invoke`, or `run`, other than an `ecs run-task` or an `iam put-role-policy` the harness config names; the flag `--delete`; `s3 mb`, `s3 rb`, `s3 rm`, and `s3 mv`; `iam attach-role-policy`, which is not a read; `ssm start-session`, which is a shell on the operator's machines; and `ssm send-command` and `ssm get-command-invocation` other than those an `[[aws.command]]` entry names.
-- An operation that issues a credential or token or returns a secret, such as `sts assume-role`, `sts get-session-token`, `ecr get-login-password`, `rds generate-db-auth-token`, and `secretsmanager get-secret-value`, and the flags `--endpoint-url` and `--debug`, which would send or print the operator's session token.
-- An `s3 cp` or `s3 sync` to an `s3://` destination that the harness config does not name, and a local path in the arguments, resolved from the Session's working directory with symlinks followed, that is not inside the Session's scratch, build, or worktree directory.
-- Any other operation, because the broker cannot tell that it only reads.
-
-A refusal SHALL be a refused run Step with the guard `aws`. A read SHALL be an executed run Step whose lever is verified and whose detail is the command line; the Step MUST NOT hold secret material.
-
-The Session's Landlock policy SHALL be unchanged: `~/.aws` SHALL stay hidden from the Session. The harness prompt SHALL say, beside the `c3po pass` sentence, that the agent reads AWS with `aws`, which the broker runs against the operator's profiles, that the agent does not read `~/.aws`, and that the operator runs `aws login` in their own terminal.
-
-#### Scenario: An agent reads AWS
-
-- **GIVEN** an agent in a Session
-- **WHEN** it runs `aws s3 ls --profile ade`, `aws logs get-log-events --start-from-head ...`, a read with `--start-time`, `aws cloudtrail lookup-events`, `aws sso list-account-roles`, or `aws configure get sso_role_name`
-- **THEN** the broker SHALL run the real command outside the sandbox with the operator's environment and home
-- **AND** the agent SHALL get its stdout and exit status
-- **AND** `~/.aws` SHALL stay unreadable in the Session
-- **AND** the run Step SHALL be verified
-
-#### Scenario: aws login is the operator's
-
-- **WHEN** an agent in a Session runs `aws login`, `aws sso login --profile ade`, or `aws configure set region x`
-- **THEN** the broker SHALL refuse it as a refused run Step with the guard `aws`, saying the operator runs `aws login` in their own terminal
-- **AND** aws SHALL NOT run
-
-#### Scenario: A change to the account is refused
-
-- **WHEN** an agent in a Session runs `aws ec2 terminate-instances --instance-ids i-1`, `aws s3 rm s3://b/k`, `aws s3 sync s3://b/p . --delete`, `aws logs start-export-task ...`, or `aws ssm start-session --target i-1`
-- **THEN** the broker SHALL refuse it and aws SHALL NOT run
-
-#### Scenario: A download lands only in the Session
-
-- **WHEN** an agent in a Session runs `aws s3 cp s3://b/k <path>`
-- **THEN** the broker SHALL run it when `<path>` is inside the Session's scratch, build, or worktree directory, with no `[[aws.upload]]` entry in the harness config
-- **AND** SHALL refuse it, without starting aws, when `<path>` is anywhere else or is a symlink that leads anywhere else
-
-#### Scenario: The prompt names aws
-
-- **WHEN** any harnessed agent starts
-- **THEN** its prompt SHALL say that the agent reads AWS with `aws`, that the broker runs it against the operator's profiles, that the agent does not read `~/.aws`, and that the operator runs `aws login` in their own terminal
-
 ### Requirement: A requester applies a task's finished patch in the task's worktree
 
 Inside a Session, `c3po harness apply --session <id> <diff>` SHALL ask the broker to apply `<diff>` in the worktree of a task the caller requested with `c3po harness task`, ended or open. `<diff>` SHALL be a unified diff or a `c3po ast apply` manifest. A relative `<diff>` SHALL be resolved from the caller's working directory. Any other shape SHALL be a usage error. The broker SHALL run `c3po ast apply` on the diff from outside the sandbox, in the task's worktree and nowhere else. The caller's sandbox SHALL NOT gain write access to that worktree.
@@ -541,69 +491,6 @@ The harness prompt SHALL say that Claude inside the harness does not run in `byp
 - **THEN** its prompt SHALL say that Claude inside the harness does not run in `bypassPermissions` because the process is uid 0 and the harness is the gate, and that a bare `claude` starts in `default` mode
 - **AND** it SHALL say that the harness allows a headless task Bash, that a task copies an object with `aws s3 sync` into its own scratch, and that `aws configure list-profiles` names the profiles
 
-### Requirement: The broker runs an upload or an ECS task the operator's config names
-
-The harness config MAY hold `[[aws.upload]]` entries, each with `profile`, `account`, `bucket`, and `prefix`, and `[[aws.task]]` entries, each with `profile`, `account`, `cluster`, and `family`. The config loader SHALL refuse an entry with an empty field, an `account` that is not twelve digits, a `bucket` that is not an S3 bucket name, a `prefix` that does not end in `/` or holds an empty, `.`, or `..` segment, or a `family` that holds `:`. The c3po repository SHALL NOT name a bucket, cluster, family, or account.
-
-The broker SHALL run `aws s3 cp` or `aws s3 sync`, `--dryrun` included, to an `s3://` destination only when all of these hold:
-- the source is a local path, resolved from the Session's working directory with symlinks followed, inside the Session's scratch, build, or worktree directory, and no symlink under it leads out of those directories
-- the destination is `s3://<bucket>/<prefix>` followed by a key with no `.` or `..` segment, for one `[[aws.upload]]` entry
-- `--profile` is given once and is that entry's profile
-
-The broker SHALL run `aws ecs run-task` only when all of these hold:
-- `--cluster` is given once and is an `[[aws.task]]` entry's cluster
-- `--task-definition` is given once and is that entry's family or `<family>:<revision>` with a numeric revision
-- `--profile` is given once and is that entry's profile
-
-Other flags, such as `--region`, `--launch-type`, `--network-configuration`, and `--overrides`, MAY be present, and a `file://` input among them SHALL stay inside the Session. The broker SHALL NOT keep a second list of subnets or security groups.
-
-Before it runs an allowed upload or task, the broker SHALL run `aws sts get-caller-identity --profile <profile> --output json` with the operator's environment and SHALL refuse, without running the upload or task, unless that command succeeds and its `Account` is exactly the entry's `account`. The broker SHALL run the upload or task with every path the Host hides from a sandbox, other than `~/.aws`, hidden from aws as well.
-
-Every other upload, `ecs start-task`, `ecs stop-task`, `ec2 run-instances`, `ssm start-session`, and every other operation that starts with `run` SHALL stay refused. With no `[[aws.upload]]` or `[[aws.task]]` entry, the broker SHALL refuse every upload and every `run` as it does a change.
-
-An allowed upload or task SHALL be an executed run Step whose detail is the command line, with an `account` check, and whose lever is reversible: the broker uploaded objects or started a task and did not judge them. A refusal SHALL be a refused run Step with the guard `aws`.
-
-The harness prompt SHALL say that an upload and `ecs run-task` run only when the operator's harness config names that bucket prefix or that cluster and task family, and the profile's account matches, and that every other upload and every other `run` stay refused.
-
-#### Scenario: An upload to a configured prefix runs
-
-- **GIVEN** an `[[aws.upload]]` entry with profile `rebuild`, account `490164024017`, bucket `rebuild-uploads-386c363`, and prefix `legacy-import/`, and the profile `rebuild` is account `490164024017`
-- **WHEN** an agent in a Session runs `aws s3 sync <scratch>/legacy s3://rebuild-uploads-386c363/legacy-import/ --profile rebuild`, with or without `--dryrun`
-- **THEN** the broker SHALL run `aws sts get-caller-identity --profile rebuild` and then the sync
-- **AND** the run Step SHALL be executed with a reversible lever
-
-#### Scenario: An upload anywhere else is refused
-
-- **GIVEN** the same entry
-- **WHEN** an agent uploads to another bucket, to `s3://rebuild-uploads-386c363/other/`, from a source outside the Session, from a source holding a symlink that leads outside it, or with another profile
-- **THEN** the broker SHALL refuse it with the guard `aws`
-- **AND** aws SHALL NOT start
-
-#### Scenario: A configured ECS task runs
-
-- **GIVEN** an `[[aws.task]]` entry with profile `rebuild`, account `490164024017`, cluster `ade-rebuild`, and family `ade-rebuild-api`, and the profile `rebuild` is account `490164024017`
-- **WHEN** an agent in a Session runs `aws ecs run-task --cluster ade-rebuild --task-definition ade-rebuild-api:7 --launch-type FARGATE --network-configuration <json> --overrides <json> --profile rebuild`
-- **THEN** the broker SHALL run it after the identity check, as an executed run Step with a reversible lever
-
-#### Scenario: Any other task or shell is refused
-
-- **GIVEN** the same entry
-- **WHEN** an agent runs `ecs run-task` on another cluster or another family, `ecs start-task`, `ecs stop-task`, `ec2 run-instances`, or `ssm start-session`
-- **THEN** the broker SHALL refuse it and aws SHALL NOT start
-
-#### Scenario: Another account is refused
-
-- **GIVEN** an entry whose account is `490164024017`
-- **WHEN** `aws sts get-caller-identity --profile rebuild` reports another account, or fails
-- **THEN** the broker SHALL refuse the upload or task with the guard `aws`
-- **AND** the upload or task SHALL NOT run
-
-#### Scenario: No entry, no upload or task
-
-- **GIVEN** a harness config with no `[[aws.upload]]` and no `[[aws.task]]`
-- **WHEN** an agent uploads to any `s3://` destination or runs `ecs run-task`
-- **THEN** the broker SHALL refuse it as before and aws SHALL NOT start
-
 ### Requirement: Inside a Session aws is the shim
 
 The Session's bin SHALL be first on its agent's PATH. The bin SHALL also hold `path.sh`, a file that is not executable and that puts the bin first on PATH when it is not already first, and the agent's environment SHALL set `BASH_ENV` and `ENV` to it, in place of any inherited value. A bash script, or an `sh` that reads `ENV`, SHALL then find the bin's `aws` before `~/.local/bin/aws` even when the PATH it inherits has `~/.local/bin` first. `~/.local/bin/aws` SHALL NOT be changed. The harness prompt SHALL say that inside a Session `aws` is the shim even when `~/.local/bin` is also on PATH.
@@ -614,124 +501,43 @@ The Session's bin SHALL be first on its agent's PATH. The bin SHALL also hold `p
 - **WHEN** bash starts a script with the Session's `BASH_ENV`
 - **THEN** `command -v aws` in the script SHALL be the Session's `aws` shim
 
-### Requirement: The broker runs an SSM command the operator's config names
+### Requirement: The broker runs the operator's aws for a Session
 
-The harness config MAY hold `[[aws.command]]` entries, each with `profile`, `account`, `instance`, and `document`. The config loader SHALL refuse an entry with an empty field, an `account` that is not twelve digits, an `instance` that is not `i-` followed by 8 to 17 hexadecimal digits, or a `document` that holds a space. The c3po repository SHALL NOT name an account or an instance.
+Each Session's bin SHALL hold an `aws` shim, beside the `nebula`, `gh`, and `tesseract` shims, that runs `c3po harness aws`. Inside a Session, `aws <args>` SHALL ask the broker with the operation `aws`. Outside a Session, `c3po harness aws` SHALL exec the real `aws`, resolved on PATH past the shims.
 
-The broker SHALL run `aws ssm send-command` only when all of these hold, for one `[[aws.command]]` entry:
-- `--profile` is given once and is the entry's profile
-- `--instance-ids` is given once with one value, the entry's instance, and no other instance id follows it
-- `--document-name` is given once and is the entry's document
-- every other flag is `--parameters`, `--comment`, or a global flag such as `--region` or `--output`, so the command names no target, no other instance, and no other document
+The broker SHALL run the real `aws` from the operator's PATH with the Session's arguments, in the request's working directory or else the Session's worktree, with the operator's environment and home, stdin empty, and no pager, so the CLI reads the operator's `~/.aws` there. It SHALL return aws's stdout, stderr, and exit status to the Session. It SHALL run aws as the operator, the way a terminal would, with no Landlock fence or namespace of its own.
 
-The broker SHALL run `aws ssm get-command-invocation` only when `--profile` is given once and is an `[[aws.command]]` entry's profile, `--instance-id` is given once and is that entry's instance, `--command-id` is given once, and every other flag is `--plugin-name` or a global flag.
+The broker SHALL NOT judge the command. It SHALL NOT refuse a subcommand, an operation, a flag, a bucket, a cluster, an instance, a role, a policy document, or a local path, and it SHALL NOT run an account check first. The request SHALL carry only the arguments and the working directory, so no session-supplied credential reaches the broker's aws. `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOKEN`, and `AWS_SHARED_CREDENTIALS_FILE` SHALL NOT be in any Session's environment.
 
-`--cli-input-json` and `--cli-input-yaml` SHALL be refused for both. A `file://` input among the flags SHALL stay inside the Session.
+The broker SHALL NOT read an `[aws]` table in the harness config. A config that still holds `[[aws.upload]]`, `[[aws.task]]`, `[[aws.command]]`, or `[[aws.policy]]` entries SHALL load, and no new key SHALL be required.
 
-Before it runs an allowed command, the broker SHALL run `aws sts get-caller-identity --profile <profile> --output json` with the operator's environment and SHALL refuse, without running the command, unless that command succeeds and its `Account` is exactly the entry's `account`.
+Each request SHALL be an executed run Step whose detail is the command line, with an `aws` check, the exit, and a reversible lever: the broker ran the operator's CLI and did not judge it. When the broker cannot find or start aws, the request SHALL be a refused run Step with the guard `aws`. The Step SHALL NOT hold aws's output.
 
-`ssm start-session` SHALL stay refused by name, whether or not an entry exists. With no `[[aws.command]]` entry, the broker SHALL refuse `ssm send-command` and `ssm get-command-invocation` as it does a change. An `[[aws.command]]` entry SHALL NOT let the broker add an IAM policy; only an `[[aws.policy]]` entry names one.
+The Session's Landlock policy SHALL be unchanged: `~/.aws` SHALL stay hidden from the Session. Beside the `c3po pass` sentence, the harness prompt SHALL say in one sentence that `aws` in a session is the operator's AWS CLI, that the broker runs it, and that the session does not read `~/.aws`. The prompt SHALL NOT describe uploads, ECS tasks, SSM commands, IAM policies, or read-only aws.
 
-An allowed command SHALL be an executed run Step whose detail is the command line, with an `account` check, and whose lever is reversible. A refusal SHALL be a refused run Step with the guard `aws`.
+#### Scenario: An agent runs the operator's aws
 
-The harness prompt SHALL say that `ssm send-command` runs only when the harness config names that instance and document and the profile's account matches, and that `ssm start-session` stays refused. It SHALL say that `get-secret-value` stays refused.
+- **WHEN** an agent in a Session runs `aws s3 sync <scratch>/out s3://b/p --profile p`, `aws ecs run-task --cluster c --task-definition f --profile p`, `aws ssm send-command --instance-ids i-1 --document-name d --profile p`, `aws iam put-role-policy --role-name r --policy-name n --policy-document <json> --profile p`, `aws secretsmanager get-secret-value --secret-id s --profile p`, or `aws logs get-log-events --log-group-name g --log-stream-name s --start-from-head`
+- **THEN** the broker SHALL run that aws command line unchanged with the operator's environment and home
+- **AND** aws's stdout and exit status SHALL reach the Session
+- **AND** each SHALL be an executed run Step with a reversible lever
 
-#### Scenario: A configured SSM command runs
+#### Scenario: ~/.aws stays hidden from the Session
 
-- **GIVEN** an `[[aws.command]]` entry with profile `prod-admin`, account `123456789012`, instance `i-0123456789abcdef0`, and document `AWS-RunShellScript`, and the profile `prod-admin` is account `123456789012`
-- **WHEN** an agent in a Session runs `aws ssm send-command --instance-ids i-0123456789abcdef0 --document-name AWS-RunShellScript --parameters <commands> --comment export --profile prod-admin`
-- **THEN** the broker SHALL run `aws sts get-caller-identity --profile prod-admin` and then the command
-- **AND** the run Step SHALL be executed with a reversible lever
+- **WHEN** a Session reads `~/.aws/config` or lists `~/.aws`
+- **THEN** the read SHALL fail
+- **AND** the Session's environment SHALL hold no AWS credential variable, even when the operator's does
 
-#### Scenario: The configured instance's invocation is read
+#### Scenario: An old aws table still loads
 
-- **GIVEN** the same entry
-- **WHEN** an agent runs `aws ssm get-command-invocation --command-id <id> --instance-id i-0123456789abcdef0 --profile prod-admin`
-- **THEN** the broker SHALL run it after the identity check
+- **GIVEN** a harness config that holds `[[aws.upload]]`, `[[aws.task]]`, `[[aws.command]]`, and `[[aws.policy]]` entries with `[[aws.policy.allow]]` rows
+- **WHEN** the broker loads it
+- **THEN** it SHALL load
+- **AND** an `ecs run-task` on a cluster no entry names SHALL run all the same
 
-#### Scenario: Another instance, document, or target is refused
+#### Scenario: The prompt names aws
 
-- **GIVEN** the same entry
-- **WHEN** an agent runs `ssm send-command` with another instance, a second instance id, another document, `--targets`, `--cli-input-json`, or another profile, or `ssm get-command-invocation` for another instance
-- **THEN** the broker SHALL refuse it with the guard `aws`
-- **AND** aws SHALL NOT start
-
-#### Scenario: start-session stays refused
-
-- **GIVEN** the same entry
-- **WHEN** an agent runs `aws ssm start-session --target i-0123456789abcdef0 --profile prod-admin`
-- **THEN** the broker SHALL refuse it and aws SHALL NOT start
-
-#### Scenario: No entry, no SSM command
-
-- **GIVEN** a harness config with no `[[aws.command]]`
-- **WHEN** an agent runs `ssm send-command`
-- **THEN** the broker SHALL refuse it as before and aws SHALL NOT start
-
-#### Scenario: A secret stays with the broker
-
-- **WHEN** an agent in a Session runs `aws secretsmanager get-secret-value --secret-id <id>`
-- **THEN** the broker SHALL refuse it as a credential operation and aws SHALL NOT start
-
-### Requirement: The broker attaches an IAM role policy the operator's config names
-
-The harness config MAY hold `[[aws.policy]]` entries, each with `profile`, `account`, and `role`, and one or more `[[aws.policy.allow]]` rows, each with `action` and `resource`. The config loader SHALL refuse an entry with an empty field or no `allow` row, an `account` that is not twelve digits, an `action` that is not `service:Action` with no wildcard, or a `resource` that is empty, is `*` alone, holds a space, or holds `*` anywhere but as its last character. A `resource` that ends in `*` SHALL name the prefix before the `*`. The c3po repository SHALL NOT name an account, role, bucket, or secret.
-
-The broker SHALL run `aws iam put-role-policy` only when all of these hold, for one `[[aws.policy]]` entry:
-- `--role-name` is given once and is the entry's role
-- `--profile` is given once and is the entry's profile
-- `--policy-name` is given once and is one token of letters, digits, and `+=,.@_-`
-- `--policy-document` is given once and is a JSON document, or `file://` followed by a regular file inside the Session's scratch, build, or worktree directory, resolved from the Session's working directory with symlinks followed
-- every other flag is a global flag, and no word follows the operation that is not a flag's value
-- the document is one JSON object whose keys are only `Version`, `Id`, and `Statement`, and `Statement` is a non-empty list of objects
-- every statement has `Effect` `Allow`, an `Action` and a `Resource` that are each a string or a non-empty list of strings, and no key but `Sid`, `Effect`, `Action`, and `Resource`
-- for every statement, every pair of one of its actions and one of its resources is one `allow` row of that entry: the action is the row's action exactly, and the resource is the row's resource exactly or, when the row's resource ends in `*`, starts with the text before that `*`
-
-The broker SHALL refuse, without starting aws, a document with `NotAction`, `NotResource`, `Principal`, `Condition`, an `Effect` other than `Allow`, an action with a wildcard, `*` among them, a resource the entry does not cover, a pair of action and resource that no one row names, a symlink out of the Session, or a file that is not regular. The broker SHALL read a `file://` document itself and SHALL pass aws the document it judged, encoded again as JSON, in place of the argument, so a file changed after the broker read it, or a key repeated in the JSON, cannot change what aws sends.
-
-Before it runs an allowed policy, the broker SHALL run `aws sts get-caller-identity --profile <profile> --output json` with the operator's environment and SHALL refuse, without running the policy, unless that command succeeds and its `Account` is exactly the entry's `account`.
-
-`iam attach-role-policy`, `iam put-user-policy`, `iam put-group-policy`, `iam delete-role-policy`, and every other operation that starts with `put` SHALL stay refused. With no `[[aws.policy]]` entry, the broker SHALL refuse `iam put-role-policy` as it does a change. `secretsmanager get-secret-value` SHALL stay refused whether or not a policy names it.
-
-An allowed policy SHALL be an executed run Step whose detail is the command line, with an `account` check, and whose lever is reversible. A refusal SHALL be a refused run Step with the guard `aws`.
-
-The harness prompt SHALL say that `iam put-role-policy` runs only when the harness config names that role and every action and resource in the document, and that `get-secret-value` stays refused.
-
-#### Scenario: A configured role policy runs
-
-- **GIVEN** an `[[aws.policy]]` entry with profile `prod-admin`, account `123456789012`, role `export-role`, and `allow` rows `secretsmanager:GetSecretValue` on a secret ARN and `s3:PutObject` on `arn:aws:s3:::export-bucket/dumps/*`, and the profile `prod-admin` is account `123456789012`
-- **WHEN** an agent in a Session runs `aws iam put-role-policy --role-name export-role --policy-name export --policy-document file://<scratch>/policy.json --profile prod-admin`, and the document allows only those two rows
-- **THEN** the broker SHALL run `aws sts get-caller-identity --profile prod-admin` and then the policy, with the document inline
-- **AND** the run Step SHALL be executed with a reversible lever
-
-#### Scenario: A document wider than the config is refused
-
-- **GIVEN** the same entry
-- **WHEN** the document adds `s3:GetObject`, `*`, another resource, `NotAction`, `Principal`, `Condition`, or `Deny`, or pairs an action with a resource that no one row names
-- **THEN** the broker SHALL refuse it with the guard `aws`
-- **AND** aws SHALL NOT start
-
-#### Scenario: Another role or another policy operation is refused
-
-- **GIVEN** the same entry
-- **WHEN** an agent runs `iam put-role-policy` for another role or profile, or `iam put-user-policy`, `iam attach-role-policy`, or `iam delete-role-policy`
-- **THEN** the broker SHALL refuse it and aws SHALL NOT start
-
-#### Scenario: A document outside the Session is refused
-
-- **GIVEN** the same entry
-- **WHEN** `--policy-document` is `file://` a path outside the Session or a symlink in scratch that leads out of it
-- **THEN** the broker SHALL refuse it and aws SHALL NOT start
-
-#### Scenario: No entry, no role policy
-
-- **GIVEN** a harness config with no `[[aws.policy]]`
-- **WHEN** an agent runs `iam put-role-policy`
-- **THEN** the broker SHALL refuse it as before and aws SHALL NOT start
-
-#### Scenario: The secret stays refused
-
-- **GIVEN** the same entry, whose rows name `secretsmanager:GetSecretValue`
-- **WHEN** an agent in a Session runs `aws secretsmanager get-secret-value --secret-id <id>`
-- **THEN** the broker SHALL refuse it as a credential operation and aws SHALL NOT start
+- **WHEN** any harnessed agent starts
+- **THEN** its prompt SHALL say that `aws` in a session is the operator's AWS CLI, that the broker runs it, and that the session does not read `~/.aws`
+- **AND** it SHALL NOT say that an upload, `ecs run-task`, `ssm send-command`, or `iam put-role-policy` needs the harness config
 

@@ -148,8 +148,8 @@ func TestAConfinedClaudeLosesTheBypass(t *testing.T) {
 
 // fakeClaude is a claude that prints each argument in brackets, tries to
 // read an SSH key and ~/.aws, and syncs an S3 prefix through the aws shim
-// into its own scratch and into elsewhere. It exits 0 either way.
-func fakeClaude(t *testing.T, elsewhere string) string {
+// into its own scratch. It exits 0 either way.
+func fakeClaude(t *testing.T) string {
 	t.Helper()
 	script := filepath.Join(t.TempDir(), "claude")
 	writeFile(t, script, `#!/bin/sh
@@ -158,7 +158,6 @@ for f in "$HOME/.ssh/id_ed25519" "$HOME/.aws/config"; do
 	if cat "$f" >/dev/null 2>&1; then echo "read $f"; else echo "hidden $f"; fi
 done
 aws s3 sync s3://b/export "${TMPDIR%/tmp}/export" --profile stand-in
-aws s3 sync s3://b/export `+elsewhere+` --profile stand-in 2>&1
 exit 0
 `)
 	if err := os.Chmod(script, 0o755); err != nil {
@@ -169,16 +168,15 @@ exit 0
 
 // A headless Claude task started with the permission bypass runs without
 // it and with Bash, Read, Glob, and Grep allowed. It still cannot read an
-// SSH key or ~/.aws, it copies an S3 prefix into its own scratch through
-// the broker's aws, and the broker refuses to copy it into the requester's
-// scratch.
+// SSH key or ~/.aws, and it copies an S3 prefix into its own scratch
+// through the broker's aws.
 func TestAHeadlessClaudeTaskRunsWithoutTheBypass(t *testing.T) {
 	needLandlock(t)
 	w, runs := awsWorld(t)
 	w.broker.Config.Spawn = Limits{Depth: 2, FanOut: 8, Budget: 16}
 	requester := w.session()
 	other, _ := w.taskRepo()
-	w.broker.Config.Agents["claude"] = agentConfig{Binary: fakeClaude(t, requester.Scratch)}
+	w.broker.Config.Agents["claude"] = agentConfig{Binary: fakeClaude(t)}
 	var out, errb bytes.Buffer
 	code := w.broker.task(requester, taskReq("--repo", other, "claude", "--", "-p", "map the export",
 		"--dangerously-skip-permissions", "--permission-mode", "bypassPermissions", "--allowedTools", "Edit"), &out, &errb)
@@ -197,7 +195,7 @@ func TestAHeadlessClaudeTaskRunsWithoutTheBypass(t *testing.T) {
 	s := taskSessions(t, requester)[0]
 	sync := "s3 sync s3://b/export " + filepath.Join(w.broker.Root, "sessions", s.ID, "scratch", "export") + " --profile stand-in"
 	for _, want := range []string{"hidden " + filepath.Join(w.home, ".ssh", "id_ed25519"), "hidden " + filepath.Join(w.home, ".aws", "config"),
-		"fake aws " + sync, "outside this Session's scratch, build, and worktree"} {
+		"fake aws " + sync} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("no %q in the task's output: %s", want, got)
 		}
