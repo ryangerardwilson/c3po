@@ -93,13 +93,15 @@ func (c awsCall) one(name string) (string, bool) {
 	return v[0], true
 }
 
-// awsConfig is the [aws] table: the uploads, ECS tasks, and SSM commands
-// the broker runs for a Session. None has a default, so with no entry every
-// upload, every run, and every send-command stays refused.
+// awsConfig is the [aws] table: the uploads, ECS tasks, SSM commands, and
+// IAM role policies the broker runs for a Session. None has a default, so
+// with no entry every upload, every run, every send-command, and every
+// put-role-policy stays refused.
 type awsConfig struct {
 	Uploads  []awsUpload     `toml:"upload"`
 	Tasks    []awsTask       `toml:"task"`
 	Commands []awsSSMCommand `toml:"command"`
+	Policies []awsPolicy     `toml:"policy"`
 }
 
 // awsUpload is one [[aws.upload]] entry: s3 cp and s3 sync may upload a
@@ -131,12 +133,32 @@ type awsSSMCommand struct {
 	Document string `toml:"document"`
 }
 
-// awsGrant is what an [[aws.upload]], [[aws.task]], or [[aws.command]]
-// entry lets one call do: what names it for the Step, the profile the call
-// names and the account that profile must be, and, for an upload, its
-// local source.
+// awsPolicy is one [[aws.policy]] entry: iam put-role-policy may put an
+// inline policy on Role with Profile, whose account must be Account, when
+// every action and resource in it is one of the Allow rows.
+type awsPolicy struct {
+	Profile string           `toml:"profile"`
+	Account string           `toml:"account"`
+	Role    string           `toml:"role"`
+	Allow   []awsPolicyAllow `toml:"allow"`
+}
+
+// awsPolicyAllow is one [[aws.policy.allow]] row: Action on Resource, or
+// on every resource that starts with Resource less a trailing *.
+type awsPolicyAllow struct {
+	Action   string `toml:"action"`
+	Resource string `toml:"resource"`
+}
+
+// awsGrant is what an [[aws.upload]], [[aws.task]], [[aws.command]], or
+// [[aws.policy]] entry lets one call do: what names it for the Step, the
+// profile the call names and the account that profile must be, for an
+// upload its local source, and for a role policy the entry, whose rows the
+// document must stay within, and the --policy-document value.
 type awsGrant struct {
 	what, profile, account, source string
+	policy                         *awsPolicy
+	document                       string
 }
 
 var (
@@ -144,13 +166,16 @@ var (
 	awsBucketRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 	awsRevisionRE = regexp.MustCompile(`^[0-9]+$`)
 	awsInstanceRE = regexp.MustCompile(`^i-[0-9a-f]{8,17}$`)
+	awsActionRE   = regexp.MustCompile(`^[a-z0-9-]+:[A-Za-z0-9]+$`)
+	awsNameRE     = regexp.MustCompile(`^[A-Za-z0-9+=,.@_-]+$`)
 )
 
-// check refuses an [[aws.upload]], [[aws.task]], or [[aws.command]] entry
-// with an empty field, an account that is not twelve digits, a bucket that
-// is not a bucket name, a prefix that is not a clean key ending in /, a
-// family that names a revision, an instance that is not an instance id, or
-// a document with a space.
+// check refuses an [[aws.upload]], [[aws.task]], [[aws.command]], or
+// [[aws.policy]] entry with an empty field, an account that is not twelve
+// digits, a bucket that is not a bucket name, a prefix that is not a clean
+// key ending in /, a family that names a revision, an instance that is not
+// an instance id, a document with a space, or an allow row awsPolicy.check
+// refuses.
 func (c awsConfig) check() error {
 	for _, u := range c.Uploads {
 		switch {
@@ -184,6 +209,36 @@ func (c awsConfig) check() error {
 			return fmt.Errorf("[[aws.command]] instance %q is not i- and 8 to 17 hexadecimal digits", m.Instance)
 		case strings.ContainsFunc(m.Document, unicode.IsSpace):
 			return fmt.Errorf("[[aws.command]] document %q holds a space", m.Document)
+		}
+	}
+	for _, p := range c.Policies {
+		if err := p.check(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// check refuses an [[aws.policy]] entry with an empty field or no allow
+// row, an account that is not twelve digits, an action that is not
+// service:Action with no wildcard, or a resource that is empty, * alone,
+// holds a space, or holds * other than as its last character.
+func (p awsPolicy) check() error {
+	switch {
+	case p.Profile == "" || p.Account == "" || p.Role == "" || len(p.Allow) == 0:
+		return fmt.Errorf("[[aws.policy]] needs profile, account, role, and one or more [[aws.policy.allow]] rows")
+	case !awsAccountRE.MatchString(p.Account):
+		return fmt.Errorf("[[aws.policy]] account %q is not twelve digits", p.Account)
+	}
+	for _, a := range p.Allow {
+		star := strings.Index(a.Resource, "*")
+		switch {
+		case !awsActionRE.MatchString(a.Action):
+			return fmt.Errorf("[[aws.policy.allow]] action %q is not service:Action with no wildcard", a.Action)
+		case a.Resource == "" || a.Resource == "*" || strings.ContainsFunc(a.Resource, unicode.IsSpace):
+			return fmt.Errorf("[[aws.policy.allow]] resource %q is empty, * alone, or holds a space", a.Resource)
+		case star >= 0 && star != len(a.Resource)-1:
+			return fmt.Errorf("[[aws.policy.allow]] resource %q holds * other than as its last character", a.Resource)
 		}
 	}
 	return nil
@@ -295,6 +350,8 @@ func awsRefusal(args []string, cfg awsConfig) (string, *awsGrant) {
 		return cfg.commandRefusal(c)
 	case c.service == "ecs" && c.op == "run-task":
 		return cfg.taskRefusal(c)
+	case c.service == "iam" && c.op == "put-role-policy":
+		return cfg.policyRefusal(c)
 	}
 	return awsOpRefusal(c), nil
 }
@@ -385,6 +442,200 @@ func (cfg awsConfig) taskRefusal(c awsCall) (string, *awsGrant) {
 	}
 	return "ecs run-task runs only with --cluster, --task-definition <family>[:<revision>], and --profile, each given once, " +
 		"that one [[aws.task]] entry in the harness config names; the operator runs any other task outside the Session", nil
+}
+
+// awsPolicyFlags are the flags iam put-role-policy may carry beside the
+// global flags.
+var awsPolicyFlags = map[string]bool{"--role-name": true, "--policy-name": true, "--policy-document": true}
+
+// policyRefusal is why iam put-role-policy is not a call an [[aws.policy]]
+// entry names, or that entry's grant. The role and the profile are the
+// boundary here; the broker judges the document against the entry's rows
+// with policyDocument before it runs.
+func (cfg awsConfig) policyRefusal(c awsCall) (string, *awsGrant) {
+	role, _ := c.one("--role-name")
+	profile, _ := c.one("--profile")
+	name, _ := c.one("--policy-name")
+	document, _ := c.one("--policy-document")
+	fixed := len(c.positional) == 0 && awsNameRE.MatchString(name) && document != ""
+	for _, f := range c.flags {
+		fixed = fixed && (awsPolicyFlags[f] || awsGlobalValueFlags[f] || awsBoolFlags[f])
+	}
+	if fixed {
+		for i, p := range cfg.Policies {
+			if role == p.Role && profile == p.Profile {
+				return "", &awsGrant{what: "iam role policy " + name + " on " + p.Role, profile: p.Profile, account: p.Account,
+					policy: &cfg.Policies[i], document: document}
+			}
+		}
+	}
+	return "iam put-role-policy runs only with --role-name <role> and --profile <profile> that one [[aws.policy]] entry " +
+		"in the harness config names, --policy-name <letters, digits, and +=,.@_->, and --policy-document <JSON or " +
+		"file://path>, each given once, and no other flag; the operator runs any other policy outside the Session", nil
+}
+
+// awsPolicyMax bounds a policy document the broker reads; IAM takes far
+// less.
+const awsPolicyMax = 1 << 20
+
+// policyDocument is the --policy-document grant names, read from the
+// Session when it is file://, judged against the entry, and encoded again,
+// or why it is refused. The broker passes aws the encoded document, so a
+// file changed after this read or a key the JSON repeats cannot change
+// what IAM receives.
+func (s *Session) policyDocument(grant *awsGrant, dir, home string) (string, string) {
+	data := []byte(grant.document)
+	if path, ok := strings.CutPrefix(grant.document, "file://"); ok {
+		var why string
+		if data, why = s.readPolicyFile(path, dir, home); why != "" {
+			return "", why
+		}
+	}
+	doc, why := judgePolicy(*grant.policy, data)
+	if why != "" {
+		return "", "the policy document " + why
+	}
+	return doc, ""
+}
+
+// readPolicyFile is the regular file path names, resolved from dir with
+// symlinks followed, inside the Session's scratch, build, or worktree
+// directory, or why it is refused.
+func (s *Session) readPolicyFile(path, dir, home string) ([]byte, string) {
+	real := awsResolve(path, dir, home)
+	if !s.awsInside(real) {
+		return nil, fmt.Sprintf("%s is outside this Session's scratch, build, and worktree directories", path)
+	}
+	f, err := os.OpenFile(real, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, fmt.Sprintf("the policy document %s cannot be read: %s", path, err)
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Sprintf("the policy document %s is not a regular file", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, awsPolicyMax+1))
+	if err != nil || len(data) > awsPolicyMax {
+		return nil, fmt.Sprintf("the policy document %s cannot be read whole", path)
+	}
+	return data, ""
+}
+
+// awsPolicyKeys are the keys a policy document may hold, and
+// awsStatementKeys those a statement may hold.
+var (
+	awsPolicyKeys    = map[string]bool{"Version": true, "Id": true, "Statement": true}
+	awsStatementKeys = map[string]bool{"Sid": true, "Effect": true, "Action": true, "Resource": true}
+)
+
+// judgePolicy is data, a policy document, encoded again when it is one
+// object whose only statement list is Statement and every statement
+// allows only action and resource pairs one row of p names, or why not.
+// Keys are matched exactly, so "statement" or "NotAction" is refused.
+func judgePolicy(p awsPolicy, data []byte) (string, string) {
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil || doc == nil {
+		return "", "is not one JSON object"
+	}
+	for k, v := range doc {
+		if _, text := v.(string); !awsPolicyKeys[k] || k != "Statement" && !text {
+			return "", fmt.Sprintf("holds %q; a document holds only Version, Id, and a Statement list", k)
+		}
+	}
+	list, _ := doc["Statement"].([]any)
+	if len(list) == 0 {
+		return "", "has no Statement list"
+	}
+	for i, st := range list {
+		if why := judgeStatement(p, st); why != "" {
+			return "", fmt.Sprintf("statement %d %s", i+1, why)
+		}
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return "", "cannot be encoded again"
+	}
+	return string(out), ""
+}
+
+// judgeStatement is why st is not an Allow statement with only Sid,
+// Effect, Action, and Resource whose every action and resource pair is one
+// row of p, or "".
+func judgeStatement(p awsPolicy, st any) string {
+	m, ok := st.(map[string]any)
+	if !ok {
+		return "is not an object"
+	}
+	for k := range m {
+		if !awsStatementKeys[k] {
+			return fmt.Sprintf("holds %q; a statement holds only Sid, Effect, Action, and Resource", k)
+		}
+	}
+	if sid, ok := m["Sid"]; ok {
+		if _, text := sid.(string); !text {
+			return "has a Sid that is not a string"
+		}
+	}
+	if m["Effect"] != "Allow" {
+		return "is not Effect Allow"
+	}
+	actions, resources := policyStrings(m["Action"]), policyStrings(m["Resource"])
+	if actions == nil || resources == nil {
+		return "needs an Action and a Resource, each a string or a list of strings"
+	}
+	for _, a := range actions {
+		for _, r := range resources {
+			if !p.allows(a, r) {
+				return fmt.Sprintf("allows %s on %s, which no [[aws.policy.allow]] row of role %s names", a, r, p.Role)
+			}
+		}
+	}
+	return ""
+}
+
+// policyStrings is v as a list of non-empty strings when it is one or a
+// non-empty list of them, or nil.
+func policyStrings(v any) []string {
+	if s, ok := v.(string); ok {
+		v = []any{s}
+	}
+	list, _ := v.([]any)
+	var out []string
+	for _, e := range list {
+		s, ok := e.(string)
+		if !ok || s == "" {
+			return nil
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// allows reports whether one allow row of p is action exactly on resource
+// exactly, or on a prefix of resource when the row's resource ends in *.
+func (p awsPolicy) allows(action, resource string) bool {
+	for _, a := range p.Allow {
+		prefix, star := strings.CutSuffix(a.Resource, "*")
+		if a.Action == action && (resource == a.Resource || star && strings.HasPrefix(resource, prefix)) {
+			return true
+		}
+	}
+	return false
+}
+
+// withPolicyDocument is args with the --policy-document value replaced by
+// doc.
+func withPolicyDocument(args []string, doc string) []string {
+	out := append([]string{}, args...)
+	for i, a := range out {
+		switch {
+		case a == "--policy-document" && i+1 < len(out):
+			out[i+1] = doc
+		case strings.HasPrefix(a, "--policy-document="):
+			out[i] = "--policy-document=" + doc
+		}
+	}
+	return out
 }
 
 // awsOpRefusal judges a service operation by its name.
@@ -566,14 +817,15 @@ func resolveExisting(path string) string {
 	}
 }
 
-// aws runs one aws read, or an upload or ECS task the harness config
-// names, for the Session outside its sandbox, with the operator's
-// environment and home, so aws reads ~/.aws there and the Session never
-// sees it. It returns aws's stdout, stderr, and exit status. A login,
-// another change, a credential, a local path outside the Session, or an
-// upload or task whose profile is not the configured account is refused
-// and aws is not started. The request is a run Step whose detail is the
-// command line; a read is verified, and an upload or task is reversible.
+// aws runs one aws read, or an upload, ECS task, SSM command, or IAM role
+// policy the harness config names, for the Session outside its sandbox,
+// with the operator's environment and home, so aws reads ~/.aws there and
+// the Session never sees it. It returns aws's stdout, stderr, and exit
+// status. A login, another change, a credential, a local path outside the
+// Session, a policy document wider than its entry, or a grant whose
+// profile is not the configured account is refused and aws is not
+// started. The request is a run Step whose detail is the command line; a
+// read is verified, and a grant is reversible.
 func (b *Broker) aws(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
 	detail := strings.Join(append([]string{"aws"}, req.Args...), " ")
 	refuse := func(why string, code int) int {
@@ -591,6 +843,13 @@ func (b *Broker) aws(s *Session, req brokerwire.Request, stdout, stderr io.Write
 	if why == "" && grant != nil && grant.source != "" {
 		why = s.awsTreeRefusal(awsResolve(grant.source, dir, b.Host.Home))
 	}
+	argv := req.Args
+	if why == "" && grant != nil && grant.policy != nil {
+		var doc string
+		if doc, why = s.policyDocument(grant, dir, b.Host.Home); why == "" {
+			argv = withPolicyDocument(req.Args, doc)
+		}
+	}
 	if why != "" {
 		return refuse(detail+": "+why+"; the broker does not run it", 1)
 	}
@@ -606,7 +865,7 @@ func (b *Broker) aws(s *Session, req brokerwire.Request, stdout, stderr io.Write
 		checks = []Check{{Name: "aws", Result: "allowed", Detail: grant.what}, {Name: "account", Result: "passed", Detail: account}}
 		kind, hidden = leverReversible, b.Host.awsHidden()
 	}
-	code, err := b.runAWS(s, req.Args, dir, hidden, stdout, stderr)
+	code, err := b.runAWS(s, argv, dir, hidden, stdout, stderr)
 	if err != nil {
 		return refuse(err.Error(), 127)
 	}

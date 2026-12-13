@@ -224,7 +224,7 @@ func TestPromptNamesAWS(t *testing.T) {
 		"An upload and `ecs run-task` run only when the operator's harness config names that bucket prefix or that cluster and task family, and the profile's account matches.",
 		"Every other upload and every other `run` stay refused.", "Inside a session, `aws` is the shim even when `~/.local/bin` is also on `PATH`.",
 		"`ssm send-command` runs only when the harness config names that instance and document and the profile's account matches, and `ssm start-session` stays refused.",
-		"`get-secret-value` stays with the broker."} {
+		"`iam put-role-policy` runs only when the harness config names that role and every action and resource in the document, and `get-secret-value` stays refused."} {
 		if !strings.Contains(agentPrompt, fact) {
 			t.Errorf("the prompt does not say %q", fact)
 		}
@@ -423,7 +423,8 @@ func TestAWSConfigCheck(t *testing.T) {
 	good := awsUpload{Profile: "p", Account: "490164024017", Bucket: "b-1", Prefix: "x/"}
 	task := awsTask{Profile: "p", Account: "490164024017", Cluster: "c", Family: "f"}
 	command := awsSSMCommand{Profile: "p", Account: "123456789012", Instance: "i-0123456789abcdef0", Document: "AWS-RunShellScript"}
-	if err := (awsConfig{Uploads: []awsUpload{good}, Tasks: []awsTask{task}, Commands: []awsSSMCommand{command}}).check(); err != nil {
+	policy := awsPolicy{Profile: "p", Account: "123456789012", Role: "r", Allow: []awsPolicyAllow{{Action: "s3:PutObject", Resource: "arn:aws:s3:::b/p/*"}}}
+	if err := (awsConfig{Uploads: []awsUpload{good}, Tasks: []awsTask{task}, Commands: []awsSSMCommand{command}, Policies: []awsPolicy{policy}}).check(); err != nil {
 		t.Fatal(err)
 	}
 	bad := []awsConfig{
@@ -441,6 +442,20 @@ func TestAWSConfigCheck(t *testing.T) {
 		{Commands: []awsSSMCommand{{Profile: "p", Account: "123456789012", Instance: "i-0123456789abcdefg", Document: "d"}}},
 		{Commands: []awsSSMCommand{{Profile: "p", Account: "123456789012", Instance: "0123456789abcdef0", Document: "d"}}},
 		{Commands: []awsSSMCommand{{Profile: "p", Account: "123456789012", Instance: "i-0123456789abcdef0", Document: "AWS RunShellScript"}}},
+	}
+	for _, p := range []awsPolicy{
+		{Profile: "p", Account: "123456789012", Role: "r"},
+		{Profile: "p", Account: "1234", Role: "r", Allow: []awsPolicyAllow{{Action: "s3:PutObject", Resource: "arn:aws:s3:::b/k"}}},
+		{Profile: "p", Account: "123456789012", Allow: []awsPolicyAllow{{Action: "s3:PutObject", Resource: "arn:aws:s3:::b/k"}}},
+		{Profile: "p", Account: "123456789012", Role: "r", Allow: []awsPolicyAllow{{Action: "s3:*", Resource: "arn:aws:s3:::b/k"}}},
+		{Profile: "p", Account: "123456789012", Role: "r", Allow: []awsPolicyAllow{{Action: "*", Resource: "arn:aws:s3:::b/k"}}},
+		{Profile: "p", Account: "123456789012", Role: "r", Allow: []awsPolicyAllow{{Action: "PutObject", Resource: "arn:aws:s3:::b/k"}}},
+		{Profile: "p", Account: "123456789012", Role: "r", Allow: []awsPolicyAllow{{Action: "s3:PutObject"}}},
+		{Profile: "p", Account: "123456789012", Role: "r", Allow: []awsPolicyAllow{{Action: "s3:PutObject", Resource: "*"}}},
+		{Profile: "p", Account: "123456789012", Role: "r", Allow: []awsPolicyAllow{{Action: "s3:PutObject", Resource: "arn:aws:s3:::b/*/k"}}},
+		{Profile: "p", Account: "123456789012", Role: "r", Allow: []awsPolicyAllow{{Action: "s3:PutObject", Resource: "arn:aws:s3:::b/a k"}}},
+	} {
+		bad = append(bad, awsConfig{Policies: []awsPolicy{p}})
 	}
 	for _, c := range bad {
 		if err := c.check(); err == nil {
@@ -632,5 +647,208 @@ func TestAWSReadsAndSecretsThroughTheBroker(t *testing.T) {
 	}
 	if got := readFile(t, runs); got != want {
 		t.Fatalf("aws ran %q, want %q", got, want)
+	}
+}
+
+// awsPolicyConfig is the harness config the role policy tests load: the
+// fake role export-role for the profile prod, whose fake identity is the
+// account, may read one fake secret and write under one fake prefix.
+const awsPolicyConfig = `
+[[aws.policy]]
+profile = "prod"
+account = "123456789012"
+role = "export-role"
+
+[[aws.policy.allow]]
+action = "secretsmanager:GetSecretValue"
+resource = "arn:aws:secretsmanager:us-east-2:123456789012:secret:example/db-AbCdEf"
+
+[[aws.policy.allow]]
+action = "s3:PutObject"
+resource = "arn:aws:s3:::example-dumps/exports/*"
+`
+
+const (
+	fakeSecret = "arn:aws:secretsmanager:us-east-2:123456789012:secret:example/db-AbCdEf"
+	fakeDumps  = "arn:aws:s3:::example-dumps/exports/2026-12-13.sql.gz"
+	// awsPolicyJudged is the document the configured rows allow, as the
+	// broker encodes it again for aws.
+	awsPolicyJudged = `{"Statement":[{"Action":"secretsmanager:GetSecretValue","Effect":"Allow","Resource":"` + fakeSecret + `","Sid":"Secret"},` +
+		`{"Action":["s3:PutObject"],"Effect":"Allow","Resource":"` + fakeDumps + `"}],"Version":"2012-10-17"}`
+)
+
+// policyDoc is a policy document whose statements are stmts, each a JSON
+// object.
+func policyDoc(stmts ...string) string {
+	return "{\n  \"Version\": \"2012-10-17\",\n  \"Statement\": [" + strings.Join(stmts, ",\n") + "]\n}\n"
+}
+
+// The two statements awsPolicyConfig allows, one per row.
+var (
+	secretStatement = `{"Sid": "Secret", "Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": "` + fakeSecret + `"}`
+	dumpStatement   = `{"Effect": "Allow", "Action": ["s3:PutObject"], "Resource": "` + fakeDumps + `"}`
+)
+
+// awsPolicyWorld is awsWorld with awsPolicyConfig loaded from a temp
+// config file and the fake identity of prod.
+func awsPolicyWorld(t *testing.T) (*world, *Session, string) {
+	t.Helper()
+	w, runs := awsWorld(t)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeFile(t, path, awsPolicyConfig)
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.broker.Config.AWS = cfg.AWS
+	writeFile(t, filepath.Join(w.home, ".aws", "account-prod"), "123456789012\n")
+	return w, w.session(), runs
+}
+
+// putPolicy is iam put-role-policy for role with document doc and the
+// profile prod.
+func putPolicy(role, doc string) []string {
+	return []string{"iam", "put-role-policy", "--role-name", role, "--policy-name", "export-dump", "--policy-document", doc, "--profile", "prod"}
+}
+
+// A document that is only the configured rows, from a file in scratch or
+// inline, runs after the identity check with the judged document inline,
+// and each Step is reversible with the account checked.
+func TestAWSConfiguredPolicyRuns(t *testing.T) {
+	needLandlock(t)
+	w, s, runs := awsPolicyWorld(t)
+	doc := policyDoc(secretStatement, dumpStatement)
+	writeFile(t, filepath.Join(s.Scratch, "policy.json"), doc)
+	fromFile := putPolicy("export-role", "file://policy.json")
+	inline := putPolicy("export-role", doc)
+	for _, args := range [][]string{fromFile, inline} {
+		if out, code := w.inside(s, s.Scratch, append([]string{"aws"}, args...)...); code != 0 || !strings.Contains(out, "fake aws iam put-role-policy") {
+			t.Fatalf("%v: %d %s", args, code, out)
+		}
+	}
+	identity := "sts get-caller-identity --profile prod --output json\n"
+	ran := strings.Join(putPolicy("export-role", awsPolicyJudged), " ") + "\n"
+	if got, want := readFile(t, runs), identity+ran+identity+ran; got != want {
+		t.Fatalf("aws ran %q, want %q", got, want)
+	}
+	checks, err := stepChecks(s.ID, "run")
+	if err != nil || len(checks) != 8 || checks[1] != (Check{Name: "account", Result: "passed", Detail: "123456789012"}) || checks[3] != lever(leverReversible) {
+		t.Fatalf("checks: %+v %v", checks, err)
+	}
+	if n, err := countWhere("harness_step", "session_id = "+q(s.ID)+" AND action = 'run' AND outcome = 'executed' AND detail = "+q("aws "+strings.Join(fromFile, " "))); err != nil || n != 1 {
+		t.Fatalf("step %d %v", n, err)
+	}
+}
+
+// A document wider than the rows does not start aws: another action, *,
+// a wildcard action, another resource, a pair no one row names, NotAction,
+// NotResource, Principal, Condition, Deny, or a statement list by another
+// name.
+func TestAWSPolicyWiderThanTheConfigIsRefused(t *testing.T) {
+	needLandlock(t)
+	w, s, runs := awsPolicyWorld(t)
+	for _, doc := range []string{
+		policyDoc(secretStatement, dumpStatement, `{"Effect": "Allow", "Action": "s3:GetObject", "Resource": "`+fakeDumps+`"}`),
+		policyDoc(secretStatement, `{"Effect": "Allow", "Action": ["s3:PutObject", "s3:GetObject"], "Resource": "`+fakeDumps+`"}`),
+		policyDoc(secretStatement, `{"Effect": "Allow", "Action": "*", "Resource": "*"}`),
+		policyDoc(secretStatement, `{"Effect": "Allow", "Action": "s3:PutObject", "Resource": "*"}`),
+		policyDoc(secretStatement, `{"Effect": "Allow", "Action": "s3:*", "Resource": "`+fakeDumps+`"}`),
+		policyDoc(secretStatement, `{"Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::example-dumps/elsewhere/x"}`),
+		policyDoc(`{"Effect": "Allow", "Action": "secretsmanager:GetSecretValue", "Resource": "arn:aws:secretsmanager:us-east-2:123456789012:secret:other-AbCdEf"}`),
+		policyDoc(`{"Effect": "Allow", "Action": ["secretsmanager:GetSecretValue", "s3:PutObject"], "Resource": ["` + fakeSecret + `", "` + fakeDumps + `"]}`),
+		policyDoc(`{"Effect": "Allow", "NotAction": "iam:PassRole", "Resource": "` + fakeDumps + `"}`),
+		policyDoc(`{"Effect": "Allow", "Action": "s3:PutObject", "NotResource": "` + fakeDumps + `"}`),
+		policyDoc(`{"Effect": "Allow", "Principal": "*", "Action": "s3:PutObject", "Resource": "` + fakeDumps + `"}`),
+		policyDoc(`{"Effect": "Allow", "Action": "s3:PutObject", "Resource": "` + fakeDumps + `", "Condition": {"Bool": {"aws:SecureTransport": "true"}}}`),
+		policyDoc(`{"Effect": "Deny", "Action": "s3:PutObject", "Resource": "` + fakeDumps + `"}`),
+		`{"Version": "2012-10-17", "statement": [` + dumpStatement + `]}`,
+		`[` + dumpStatement + `]`,
+	} {
+		writeFile(t, filepath.Join(s.Scratch, "policy.json"), doc)
+		awsRefused(t, w, s, putPolicy("export-role", "file://policy.json"))
+		awsRefused(t, w, s, putPolicy("export-role", doc))
+	}
+	if _, err := os.Stat(runs); !os.IsNotExist(err) {
+		t.Fatalf("aws ran for a refusal: %q", readFile(t, runs))
+	}
+}
+
+// Another role, another profile, a second role, a bad policy name, a
+// document outside the Session or behind a symlink out of it, another IAM
+// policy operation, and the secret itself do not start aws, even for a
+// document the rows allow.
+func TestAWSPolicyOutsideTheConfigIsRefused(t *testing.T) {
+	needLandlock(t)
+	w, s, runs := awsPolicyWorld(t)
+	doc := policyDoc(secretStatement, dumpStatement)
+	writeFile(t, filepath.Join(w.home, "policy.json"), doc)
+	if err := os.Symlink(filepath.Join(w.home, "policy.json"), filepath.Join(s.Scratch, "link.json")); err != nil {
+		t.Fatal(err)
+	}
+	other := putPolicy("export-role", doc)
+	other[len(other)-1] = "other"
+	for _, args := range [][]string{
+		putPolicy("another-role", doc),
+		other,
+		append(putPolicy("export-role", doc), "--role-name", "another-role"),
+		{"iam", "put-role-policy", "--role-name", "export-role", "--policy-name", "a name", "--policy-document", doc, "--profile", "prod"},
+		append(putPolicy("export-role", doc), "--cli-input-json", `{"RoleName":"another-role"}`),
+		putPolicy("export-role", "file://"+filepath.Join(w.home, "policy.json")),
+		putPolicy("export-role", "file://link.json"),
+		putPolicy("export-role", "fileb://policy.json"),
+		{"iam", "put-user-policy", "--user-name", "export-role", "--policy-name", "export-dump", "--policy-document", doc, "--profile", "prod"},
+		{"iam", "put-group-policy", "--group-name", "g", "--policy-name", "export-dump", "--policy-document", doc, "--profile", "prod"},
+		{"iam", "attach-role-policy", "--role-name", "export-role", "--policy-arn", "arn:aws:iam::aws:policy/AdministratorAccess", "--profile", "prod"},
+		{"iam", "delete-role-policy", "--role-name", "export-role", "--policy-name", "export-dump", "--profile", "prod"},
+		{"secretsmanager", "get-secret-value", "--secret-id", fakeSecret, "--profile", "prod"},
+	} {
+		awsRefused(t, w, s, args)
+	}
+	if _, err := os.Stat(runs); !os.IsNotExist(err) {
+		t.Fatalf("aws ran for a refusal: %q", readFile(t, runs))
+	}
+}
+
+// With no [[aws.policy]], put-role-policy is refused as before and aws
+// never starts.
+func TestAWSWithNoEntryRefusesPolicy(t *testing.T) {
+	needLandlock(t)
+	w, runs := awsWorld(t)
+	writeFile(t, filepath.Join(w.home, ".aws", "account-prod"), "123456789012\n")
+	s := w.session()
+	awsRefused(t, w, s, putPolicy("export-role", policyDoc(secretStatement, dumpStatement)))
+	if _, err := os.Stat(runs); !os.IsNotExist(err) {
+		t.Fatalf("aws ran for a refusal: %q", readFile(t, runs))
+	}
+}
+
+// judgePolicy matches keys exactly and encodes the document it judged, so
+// a repeated key cannot hide a wider value from it.
+func TestAWSPolicyDocument(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeFile(t, path, awsPolicyConfig)
+	cfg, err := LoadConfig(path)
+	if err != nil || len(cfg.AWS.Policies) != 1 || len(cfg.AWS.Policies[0].Allow) != 2 {
+		t.Fatalf("%+v %v", cfg.AWS, err)
+	}
+	p := cfg.AWS.Policies[0]
+	if doc, why := judgePolicy(p, []byte(policyDoc(secretStatement, dumpStatement))); why != "" || doc != awsPolicyJudged {
+		t.Fatalf("%q %q", doc, why)
+	}
+	repeated := `{"Statement": [{"Effect": "Allow", "Action": "s3:PutObject", "Action": "s3:GetObject", "Resource": "` + fakeDumps + `"}]}`
+	for _, doc := range []string{repeated, "null", "", `{"Statement": []}`, `{"Statement": [` + dumpStatement + `], "Version": 1}`,
+		`{"Statement": [{"effect": "Allow", "Action": "s3:PutObject", "Resource": "` + fakeDumps + `"}]}`,
+		`{"Statement": [{"Effect": "Allow", "Action": [], "Resource": "` + fakeDumps + `"}]}`,
+		`{"Statement": [{"Effect": "Allow", "Action": "s3:PutObject", "Resource": ""}]}`,
+		`{"Statement": [` + dumpStatement + `]} {}`} {
+		if out, why := judgePolicy(p, []byte(doc)); why == "" {
+			t.Errorf("%s was not refused: %s", doc, out)
+		}
+	}
+	if why, grant := awsRefusal(putPolicy("export-role", "{}"), cfg.AWS); why != "" || grant == nil || grant.policy == nil || grant.account != "123456789012" {
+		t.Errorf("%q %+v", why, grant)
+	}
+	if got := withPolicyDocument([]string{"iam", "put-role-policy", "--policy-document=file://p.json"}, "{}"); got[2] != "--policy-document={}" {
+		t.Errorf("%v", got)
 	}
 }

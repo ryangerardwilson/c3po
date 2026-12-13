@@ -332,7 +332,7 @@ These SHALL be reads: `help`, `--version`, `sts` operations other than those tha
 
 The broker MUST refuse, without starting aws:
 - `login`, `logout`, `history`, `sso` other than `sso list-accounts` and `sso list-account-roles`, and `configure` other than `configure list-profiles` and `configure get`, saying that the operator runs `aws login` in their own terminal because the Session has no desktop. The refusal MUST NOT say that the config is root-owned.
-- An operation whose name starts with the word `create`, `delete`, `put`, `update`, `modify`, `terminate`, `stop`, `start`, `upload`, `deploy`, `invoke`, or `run`, other than an `ecs run-task` the harness config names; the flag `--delete`; `s3 mb`, `s3 rb`, `s3 rm`, and `s3 mv`; `ssm start-session`, which is a shell on the operator's machines; and `ssm send-command` and `ssm get-command-invocation` other than those an `[[aws.command]]` entry names.
+- An operation whose name starts with the word `create`, `delete`, `put`, `update`, `modify`, `terminate`, `stop`, `start`, `upload`, `deploy`, `invoke`, or `run`, other than an `ecs run-task` or an `iam put-role-policy` the harness config names; the flag `--delete`; `s3 mb`, `s3 rb`, `s3 rm`, and `s3 mv`; `iam attach-role-policy`, which is not a read; `ssm start-session`, which is a shell on the operator's machines; and `ssm send-command` and `ssm get-command-invocation` other than those an `[[aws.command]]` entry names.
 - An operation that issues a credential or token or returns a secret, such as `sts assume-role`, `sts get-session-token`, `ecr get-login-password`, `rds generate-db-auth-token`, and `secretsmanager get-secret-value`, and the flags `--endpoint-url` and `--debug`, which would send or print the operator's session token.
 - An `s3 cp` or `s3 sync` to an `s3://` destination that the harness config does not name, and a local path in the arguments, resolved from the Session's working directory with symlinks followed, that is not inside the Session's scratch, build, or worktree directory.
 - Any other operation, because the broker cannot tell that it only reads.
@@ -630,11 +630,11 @@ The broker SHALL run `aws ssm get-command-invocation` only when `--profile` is g
 
 Before it runs an allowed command, the broker SHALL run `aws sts get-caller-identity --profile <profile> --output json` with the operator's environment and SHALL refuse, without running the command, unless that command succeeds and its `Account` is exactly the entry's `account`.
 
-`ssm start-session` SHALL stay refused by name, whether or not an entry exists. With no `[[aws.command]]` entry, the broker SHALL refuse `ssm send-command` and `ssm get-command-invocation` as it does a change. The broker SHALL NOT add an IAM policy.
+`ssm start-session` SHALL stay refused by name, whether or not an entry exists. With no `[[aws.command]]` entry, the broker SHALL refuse `ssm send-command` and `ssm get-command-invocation` as it does a change. An `[[aws.command]]` entry SHALL NOT let the broker add an IAM policy; only an `[[aws.policy]]` entry names one.
 
 An allowed command SHALL be an executed run Step whose detail is the command line, with an `account` check, and whose lever is reversible. A refusal SHALL be a refused run Step with the guard `aws`.
 
-The harness prompt SHALL say that `ssm send-command` runs only when the harness config names that instance and document and the profile's account matches, that `ssm start-session` stays refused, and that `get-secret-value` stays with the broker.
+The harness prompt SHALL say that `ssm send-command` runs only when the harness config names that instance and document and the profile's account matches, and that `ssm start-session` stays refused. It SHALL say that `get-secret-value` stays refused.
 
 #### Scenario: A configured SSM command runs
 
@@ -670,6 +670,68 @@ The harness prompt SHALL say that `ssm send-command` runs only when the harness 
 
 #### Scenario: A secret stays with the broker
 
+- **WHEN** an agent in a Session runs `aws secretsmanager get-secret-value --secret-id <id>`
+- **THEN** the broker SHALL refuse it as a credential operation and aws SHALL NOT start
+
+### Requirement: The broker attaches an IAM role policy the operator's config names
+
+The harness config MAY hold `[[aws.policy]]` entries, each with `profile`, `account`, and `role`, and one or more `[[aws.policy.allow]]` rows, each with `action` and `resource`. The config loader SHALL refuse an entry with an empty field or no `allow` row, an `account` that is not twelve digits, an `action` that is not `service:Action` with no wildcard, or a `resource` that is empty, is `*` alone, holds a space, or holds `*` anywhere but as its last character. A `resource` that ends in `*` SHALL name the prefix before the `*`. The c3po repository SHALL NOT name an account, role, bucket, or secret.
+
+The broker SHALL run `aws iam put-role-policy` only when all of these hold, for one `[[aws.policy]]` entry:
+- `--role-name` is given once and is the entry's role
+- `--profile` is given once and is the entry's profile
+- `--policy-name` is given once and is one token of letters, digits, and `+=,.@_-`
+- `--policy-document` is given once and is a JSON document, or `file://` followed by a regular file inside the Session's scratch, build, or worktree directory, resolved from the Session's working directory with symlinks followed
+- every other flag is a global flag, and no word follows the operation that is not a flag's value
+- the document is one JSON object whose keys are only `Version`, `Id`, and `Statement`, and `Statement` is a non-empty list of objects
+- every statement has `Effect` `Allow`, an `Action` and a `Resource` that are each a string or a non-empty list of strings, and no key but `Sid`, `Effect`, `Action`, and `Resource`
+- for every statement, every pair of one of its actions and one of its resources is one `allow` row of that entry: the action is the row's action exactly, and the resource is the row's resource exactly or, when the row's resource ends in `*`, starts with the text before that `*`
+
+The broker SHALL refuse, without starting aws, a document with `NotAction`, `NotResource`, `Principal`, `Condition`, an `Effect` other than `Allow`, an action with a wildcard, `*` among them, a resource the entry does not cover, a pair of action and resource that no one row names, a symlink out of the Session, or a file that is not regular. The broker SHALL read a `file://` document itself and SHALL pass aws the document it judged, encoded again as JSON, in place of the argument, so a file changed after the broker read it, or a key repeated in the JSON, cannot change what aws sends.
+
+Before it runs an allowed policy, the broker SHALL run `aws sts get-caller-identity --profile <profile> --output json` with the operator's environment and SHALL refuse, without running the policy, unless that command succeeds and its `Account` is exactly the entry's `account`.
+
+`iam attach-role-policy`, `iam put-user-policy`, `iam put-group-policy`, `iam delete-role-policy`, and every other operation that starts with `put` SHALL stay refused. With no `[[aws.policy]]` entry, the broker SHALL refuse `iam put-role-policy` as it does a change. `secretsmanager get-secret-value` SHALL stay refused whether or not a policy names it.
+
+An allowed policy SHALL be an executed run Step whose detail is the command line, with an `account` check, and whose lever is reversible. A refusal SHALL be a refused run Step with the guard `aws`.
+
+The harness prompt SHALL say that `iam put-role-policy` runs only when the harness config names that role and every action and resource in the document, and that `get-secret-value` stays refused.
+
+#### Scenario: A configured role policy runs
+
+- **GIVEN** an `[[aws.policy]]` entry with profile `prod-admin`, account `123456789012`, role `export-role`, and `allow` rows `secretsmanager:GetSecretValue` on a secret ARN and `s3:PutObject` on `arn:aws:s3:::export-bucket/dumps/*`, and the profile `prod-admin` is account `123456789012`
+- **WHEN** an agent in a Session runs `aws iam put-role-policy --role-name export-role --policy-name export --policy-document file://<scratch>/policy.json --profile prod-admin`, and the document allows only those two rows
+- **THEN** the broker SHALL run `aws sts get-caller-identity --profile prod-admin` and then the policy, with the document inline
+- **AND** the run Step SHALL be executed with a reversible lever
+
+#### Scenario: A document wider than the config is refused
+
+- **GIVEN** the same entry
+- **WHEN** the document adds `s3:GetObject`, `*`, another resource, `NotAction`, `Principal`, `Condition`, or `Deny`, or pairs an action with a resource that no one row names
+- **THEN** the broker SHALL refuse it with the guard `aws`
+- **AND** aws SHALL NOT start
+
+#### Scenario: Another role or another policy operation is refused
+
+- **GIVEN** the same entry
+- **WHEN** an agent runs `iam put-role-policy` for another role or profile, or `iam put-user-policy`, `iam attach-role-policy`, or `iam delete-role-policy`
+- **THEN** the broker SHALL refuse it and aws SHALL NOT start
+
+#### Scenario: A document outside the Session is refused
+
+- **GIVEN** the same entry
+- **WHEN** `--policy-document` is `file://` a path outside the Session or a symlink in scratch that leads out of it
+- **THEN** the broker SHALL refuse it and aws SHALL NOT start
+
+#### Scenario: No entry, no role policy
+
+- **GIVEN** a harness config with no `[[aws.policy]]`
+- **WHEN** an agent runs `iam put-role-policy`
+- **THEN** the broker SHALL refuse it as before and aws SHALL NOT start
+
+#### Scenario: The secret stays refused
+
+- **GIVEN** the same entry, whose rows name `secretsmanager:GetSecretValue`
 - **WHEN** an agent in a Session runs `aws secretsmanager get-secret-value --secret-id <id>`
 - **THEN** the broker SHALL refuse it as a credential operation and aws SHALL NOT start
 

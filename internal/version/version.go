@@ -1,7 +1,7 @@
 package version
 
 var (
-	Version    = "5.6.0"
+	Version    = "5.7.0"
 	Commit     = "unknown"
 	SourceHash = "unknown"
 	BuildTime  = "unknown"

@@ -227,17 +227,25 @@ the launcher's broker, from inside a Session, and its setup outside
     an [[aws.command]] entry (profile, account, instance, document) lets
     ssm send-command run <document> on --instance-ids <instance> alone,
     with --parameters and --comment, and ssm get-command-invocation read
-    --instance-id <instance>. Before any of them the broker runs aws sts
-    get-caller-identity --profile <profile> and refuses unless the account
-    matches. login, logout, the rest of configure and sso, an operation
-    starting with create, delete, put, update, modify, terminate, stop,
-    start, upload, deploy, invoke, or run, --delete, s3 mb, rb, rm, and mv,
-    ssm start-session, any other send-command or get-command-invocation,
-    a credential-issuing operation or secret read such as secretsmanager
-    get-secret-value, --endpoint-url, --debug, any other upload, and any
-    other local path are refused; the operator runs aws login in their own terminal. A read
-    is verified, an upload, task, or command reversible. Outside a Session
-    this execs the real aws
+    --instance-id <instance>; an [[aws.policy]] entry (profile, account,
+    role) with [[aws.policy.allow]] rows (action, resource, which may end
+    in * for a prefix) lets iam put-role-policy --role-name <role>
+    --policy-name <name> --policy-document <JSON or file://path in the
+    Session> run when every statement is Allow with only Sid, Effect,
+    Action, and Resource and every action and resource pair is one row;
+    the broker reads the document and passes aws the one it judged. Before
+    any of them the broker runs aws sts get-caller-identity --profile
+    <profile> and refuses unless the account matches. login, logout, the
+    rest of configure and sso, an operation starting with create, delete,
+    put, update, modify, terminate, stop, start, upload, deploy, invoke, or
+    run, iam attach-role-policy, --delete, s3 mb, rb, rm, and mv, ssm
+    start-session, any other send-command, get-command-invocation, or
+    put-role-policy, a credential-issuing operation or secret read such as
+    secretsmanager get-secret-value, --endpoint-url, --debug, any other
+    upload, and any other local path are refused; the operator runs aws
+    login in their own terminal. A read is verified, an upload, task,
+    command, or role policy reversible. Outside a Session this execs the
+    real aws
   c3po harness launcher
     ask the broker to stage this Session's worktree file
     .config/hypr/launch-chromium-devtools.sh, or [launcher] path in the
