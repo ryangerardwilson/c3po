@@ -170,7 +170,11 @@ func TestAWSRefusal(t *testing.T) {
 		"sts get-caller-identity --profile ade", "--profile ade sts get-caller-identity", "s3 ls --profile ade",
 		"s3 ls s3://b/p --recursive", "s3 cp s3://b/k out.csv --profile ade", "s3 cp s3://b/k -", "s3 sync s3://b/p ./data --exclude *.tmp",
 		"ec2 describe-instances --instance-ids i-1 i-2", "logs get-log-events --log-group-name /aws/lambda/x --log-stream-name s",
-		"ssm get-parameter --name /prod/db --with-decryption", "s3api head-object --bucket b --key k", "iam list-roles --starting-token t"} {
+		"ssm get-parameter --name /prod/db --with-decryption", "s3api head-object --bucket b --key k", "iam list-roles --starting-token t",
+		"ec2 describe-instances --run-x", "logs get-log-events --log-group-name g --log-stream-name s --start-from-head",
+		"logs get-log-events --log-group-name g --log-stream-name s --start-time 1765000000000", "cloudtrail lookup-events --start-time 2026-12-01",
+		"sso list-accounts --access-token t", "sso list-account-roles --account-id 123456789012 --access-token t",
+		"configure get sso_role_name", "configure get region --profile ade"} {
 		if why, _ := awsRefusal(strings.Fields(line), awsConfig{}); why != "" {
 			t.Errorf("%q refused: %s", line, why)
 		}
@@ -183,7 +187,10 @@ func TestAWSRefusal(t *testing.T) {
 		"cloudformation deploy", "cloudformation update-stack", "ssm start-session --target i", "ssm send-command",
 		"sts assume-role --role-arn r", "sts get-session-token", "ecr get-login-password", "eks get-token --cluster-name c",
 		"kms decrypt --ciphertext-blob x", "ec2 describe-instances --endpoint-url http://x", "--debug sts get-caller-identity",
-		"--frob ec2 describe-instances", "ec2 describe-instances --run-x", "ec2"} {
+		"--frob ec2 describe-instances", "ec2", "secretsmanager get-secret-value --secret-id prod/db",
+		"rds generate-db-auth-token --hostname h --port 5432 --username u", "logs start-export-task --log-group-name g",
+		"ssm get-command-invocation --command-id c --instance-id i-0123456789abcdef0", "sso get-role-credentials",
+		"configure get aws_secret_access_key", "configure get profile.ade.aws_session_token", "configure get", "configure list-profiles x"} {
 		if why, _ := awsRefusal(strings.Fields(line), awsConfig{}); why == "" {
 			t.Errorf("%q was not refused", line)
 		}
@@ -215,7 +222,9 @@ func TestSessionEnvHasNoAWSCredential(t *testing.T) {
 func TestPromptNamesAWS(t *testing.T) {
 	for _, fact := range []string{"`aws --profile <name> ...`", "the operator's AWS profiles", "you do not read `~/.aws`", "`aws login` is run by the operator in their own terminal",
 		"An upload and `ecs run-task` run only when the operator's harness config names that bucket prefix or that cluster and task family, and the profile's account matches.",
-		"Every other upload and every other `run` stay refused.", "Inside a session, `aws` is the shim even when `~/.local/bin` is also on `PATH`."} {
+		"Every other upload and every other `run` stay refused.", "Inside a session, `aws` is the shim even when `~/.local/bin` is also on `PATH`.",
+		"`ssm send-command` runs only when the harness config names that instance and document and the profile's account matches, and `ssm start-session` stays refused.",
+		"`get-secret-value` stays with the broker."} {
 		if !strings.Contains(agentPrompt, fact) {
 			t.Errorf("the prompt does not say %q", fact)
 		}
@@ -413,7 +422,8 @@ func TestAWSWithNoEntryRefusesUploadAndTask(t *testing.T) {
 func TestAWSConfigCheck(t *testing.T) {
 	good := awsUpload{Profile: "p", Account: "490164024017", Bucket: "b-1", Prefix: "x/"}
 	task := awsTask{Profile: "p", Account: "490164024017", Cluster: "c", Family: "f"}
-	if err := (awsConfig{Uploads: []awsUpload{good}, Tasks: []awsTask{task}}).check(); err != nil {
+	command := awsSSMCommand{Profile: "p", Account: "123456789012", Instance: "i-0123456789abcdef0", Document: "AWS-RunShellScript"}
+	if err := (awsConfig{Uploads: []awsUpload{good}, Tasks: []awsTask{task}, Commands: []awsSSMCommand{command}}).check(); err != nil {
 		t.Fatal(err)
 	}
 	bad := []awsConfig{
@@ -425,6 +435,12 @@ func TestAWSConfigCheck(t *testing.T) {
 		{Uploads: []awsUpload{{Profile: "p", Account: "490164024017", Bucket: "b-1", Prefix: "/"}}},
 		{Tasks: []awsTask{{Profile: "p", Account: "490164024017", Cluster: "c"}}},
 		{Tasks: []awsTask{{Profile: "p", Account: "490164024017", Cluster: "c", Family: "f:3"}}},
+		{Commands: []awsSSMCommand{{Profile: "p", Account: "123456789012", Instance: "i-0123456789abcdef0"}}},
+		{Commands: []awsSSMCommand{{Profile: "p", Account: "1234", Instance: "i-0123456789abcdef0", Document: "d"}}},
+		{Commands: []awsSSMCommand{{Profile: "p", Account: "123456789012", Instance: "i-0123", Document: "d"}}},
+		{Commands: []awsSSMCommand{{Profile: "p", Account: "123456789012", Instance: "i-0123456789abcdefg", Document: "d"}}},
+		{Commands: []awsSSMCommand{{Profile: "p", Account: "123456789012", Instance: "0123456789abcdef0", Document: "d"}}},
+		{Commands: []awsSSMCommand{{Profile: "p", Account: "123456789012", Instance: "i-0123456789abcdef0", Document: "AWS RunShellScript"}}},
 	}
 	for _, c := range bad {
 		if err := c.check(); err == nil {
@@ -490,5 +506,131 @@ func TestAWSGrant(t *testing.T) {
 		if why, grant := awsRefusal(strings.Fields(line), cfg.AWS); why == "" || grant != nil {
 			t.Errorf("%q was not refused", line)
 		}
+	}
+}
+
+// awsCommandConfig is the harness config the SSM tests load: one instance
+// and document for the profile prod, whose fake identity is the account.
+const awsCommandConfig = `
+[[aws.command]]
+profile = "prod"
+account = "123456789012"
+instance = "i-0123456789abcdef0"
+document = "AWS-RunShellScript"
+`
+
+// awsCommandWorld is awsWorld with awsCommandConfig loaded from a temp
+// config file and the fake identity of prod.
+func awsCommandWorld(t *testing.T) (*world, *Session, string) {
+	t.Helper()
+	w, runs := awsWorld(t)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeFile(t, path, awsCommandConfig)
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.broker.Config.AWS = cfg.AWS
+	writeFile(t, filepath.Join(w.home, ".aws", "account-prod"), "123456789012\n")
+	return w, w.session(), runs
+}
+
+// ssm send-command for the configured instance and document, with its
+// parameters and comment, and get-command-invocation for that instance run
+// after the identity check, and each Step is reversible with the account
+// checked.
+func TestAWSConfiguredCommandRuns(t *testing.T) {
+	needLandlock(t)
+	w, s, runs := awsCommandWorld(t)
+	send := []string{"ssm", "send-command", "--instance-ids", "i-0123456789abcdef0", "--document-name", "AWS-RunShellScript",
+		"--parameters", `commands=["/opt/export/run.sh"]`, "--comment", "export", "--region", "ap-south-1", "--profile", "prod"}
+	get := []string{"ssm", "get-command-invocation", "--command-id", "c-1", "--instance-id", "i-0123456789abcdef0", "--profile", "prod"}
+	for _, args := range [][]string{send, get} {
+		if out, code := w.inside(s, s.Scratch, append([]string{"aws"}, args...)...); code != 0 || !strings.Contains(out, "fake aws "+strings.Join(args, " ")) {
+			t.Fatalf("%v: %d %s", args, code, out)
+		}
+	}
+	identity := "sts get-caller-identity --profile prod --output json\n"
+	if got, want := readFile(t, runs), identity+strings.Join(send, " ")+"\n"+identity+strings.Join(get, " ")+"\n"; got != want {
+		t.Fatalf("aws ran %q, want %q", got, want)
+	}
+	checks, err := stepChecks(s.ID, "run")
+	if err != nil || len(checks) != 8 || checks[1] != (Check{Name: "account", Result: "passed", Detail: "123456789012"}) || checks[3] != lever(leverReversible) {
+		t.Fatalf("checks: %+v %v", checks, err)
+	}
+}
+
+// Another instance, a second instance id, a target, another document,
+// input JSON, another flag, another profile, another instance's
+// invocation, and start-session, even for the configured instance, do not
+// start aws.
+func TestAWSCommandOutsideTheConfigIsRefused(t *testing.T) {
+	needLandlock(t)
+	w, s, runs := awsCommandWorld(t)
+	send := []string{"ssm", "send-command", "--document-name", "AWS-RunShellScript", "--profile", "prod"}
+	for _, args := range [][]string{
+		append([]string{"--instance-ids", "i-0fedcba9876543210"}, send...),
+		append([]string{"--instance-ids", "i-0123456789abcdef0", "i-0fedcba9876543210"}, send...),
+		append([]string{"--instance-ids", "i-0123456789abcdef0", "--instance-ids", "i-0fedcba9876543210"}, send...),
+		append([]string{"--instance-ids", "i-0123456789abcdef0", "--targets", "Key=tag:Name,Values=nat"}, send...),
+		append([]string{"--instance-ids", "i-0123456789abcdef0", "--document-name", "AWS-RunPowerShellScript"}, send...),
+		append([]string{"--instance-ids", "i-0123456789abcdef0", "--cli-input-json", `{"InstanceIds":["i-0fedcba9876543210"]}`}, send...),
+		append([]string{"--instance-ids", "i-0123456789abcdef0", "--output-s3-bucket-name", "elsewhere"}, send...),
+		{"ssm", "send-command", "--instance-ids", "i-0123456789abcdef0", "--document-name", "AWS-RunShellScript", "--profile", "other"},
+		{"ssm", "send-command", "--instance-ids", "i-0123456789abcdef0", "--document-name", "AWS-RunShellScript"},
+		{"ssm", "send-command", "--instance-ids", "i-0123456789abcdef0", "--document-name", "AWS-RunShellScript", "--profile", "prod", "--profile", "prod"},
+		{"ssm", "get-command-invocation", "--command-id", "c-1", "--instance-id", "i-0fedcba9876543210", "--profile", "prod"},
+		{"ssm", "start-session", "--target", "i-0123456789abcdef0", "--profile", "prod"},
+	} {
+		awsRefused(t, w, s, args)
+	}
+	if _, err := os.Stat(runs); !os.IsNotExist(err) {
+		t.Fatalf("aws ran for a refusal: %q", readFile(t, runs))
+	}
+}
+
+// With no [[aws.command]], send-command is refused as before and aws never
+// starts.
+func TestAWSWithNoEntryRefusesCommand(t *testing.T) {
+	needLandlock(t)
+	w, runs := awsWorld(t)
+	writeFile(t, filepath.Join(w.home, ".aws", "account-prod"), "123456789012\n")
+	s := w.session()
+	awsRefused(t, w, s, []string{"ssm", "send-command", "--instance-ids", "i-0123456789abcdef0", "--document-name", "AWS-RunShellScript", "--profile", "prod"})
+	if _, err := os.Stat(runs); !os.IsNotExist(err) {
+		t.Fatalf("aws ran for a refusal: %q", readFile(t, runs))
+	}
+}
+
+// A read is judged by its operation, not by a flag that starts with a
+// change word; a secret read, configure set, and sso login do not start
+// aws.
+func TestAWSReadsAndSecretsThroughTheBroker(t *testing.T) {
+	needLandlock(t)
+	w, runs := awsWorld(t)
+	s := w.session()
+	reads := [][]string{
+		{"logs", "get-log-events", "--log-group-name", "/aws/lambda/x", "--log-stream-name", "s", "--start-from-head", "--profile", "prod"},
+		{"logs", "get-log-events", "--log-group-name", "/aws/lambda/x", "--log-stream-name", "s", "--start-time", "1765000000000", "--profile", "prod"},
+		{"cloudtrail", "lookup-events", "--start-time", "2026-12-01T00:00:00Z", "--profile", "prod"},
+		{"sso", "list-account-roles", "--account-id", "123456789012", "--access-token", "t"},
+		{"configure", "get", "sso_role_name", "--profile", "prod"},
+	}
+	var want string
+	for _, args := range reads {
+		if out, code := w.inside(s, s.Scratch, append([]string{"aws"}, args...)...); code != 0 || !strings.Contains(out, "fake aws "+strings.Join(args, " ")) {
+			t.Fatalf("%v: %d %s", args, code, out)
+		}
+		want += strings.Join(args, " ") + "\n"
+	}
+	for _, args := range [][]string{
+		{"secretsmanager", "get-secret-value", "--secret-id", "prod/db", "--profile", "prod"},
+		{"configure", "set", "region", "ap-south-1"},
+		{"sso", "login", "--profile", "prod"},
+	} {
+		awsRefused(t, w, s, args)
+	}
+	if got := readFile(t, runs); got != want {
+		t.Fatalf("aws ran %q, want %q", got, want)
 	}
 }

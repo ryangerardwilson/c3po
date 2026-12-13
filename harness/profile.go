@@ -128,7 +128,8 @@ type Config struct {
 	Tesseract tesseractConfig `toml:"tesseract"`
 	// Root is the [root] table for root runs.
 	Root rootConfig `toml:"root"`
-	// AWS names the uploads and ECS tasks the broker runs for a Session.
+	// AWS names the uploads, ECS tasks, and SSM commands the broker runs
+	// for a Session.
 	AWS awsConfig `toml:"aws"`
 }
 

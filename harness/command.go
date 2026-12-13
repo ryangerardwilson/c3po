@@ -215,22 +215,29 @@ the launcher's broker, from inside a Session, and its setup outside
     output and exit status; ~/.aws stays hidden from the Session, and the
     Session passes --profile. aws writes only the Session's scratch, build,
     and worktree and its own ~/.aws caches. Reads: help, sts, configure
-    list-profiles, get, list, describe, and head operations, and s3 ls,
-    and s3 cp and sync from a bucket to a local path inside the Session.
+    list-profiles and get, sso list-accounts and list-account-roles,
+    cloudtrail lookup-events, get, list, describe, and head operations,
+    and s3 ls, and s3 cp and sync from a bucket to a local path inside the
+    Session.
     An [[aws.upload]] entry (profile, account, bucket, prefix) in the
     harness config lets s3 cp and sync, --dryrun too, upload from inside
     the Session to s3://<bucket>/<prefix>... with --profile <profile>; an
     [[aws.task]] entry (profile, account, cluster, family) lets ecs
-    run-task start <family>[:<revision>] on <cluster> with that profile.
-    Before either the broker runs aws sts get-caller-identity --profile
-    <profile> and refuses unless the account matches. login, logout,
-    configure, sso, an operation or flag starting with create, delete, put,
-    update, modify, terminate, stop, start, upload, deploy, invoke, or run,
-    s3 mb, rb, rm, and mv, ssm start-session and send-command, a
-    credential-issuing operation, --endpoint-url, --debug, any other
-    upload, and any other local path are refused; the operator runs aws
-    login in their own terminal. A read is verified, an upload or task
-    reversible. Outside a Session this execs the real aws
+    run-task start <family>[:<revision>] on <cluster> with that profile;
+    an [[aws.command]] entry (profile, account, instance, document) lets
+    ssm send-command run <document> on --instance-ids <instance> alone,
+    with --parameters and --comment, and ssm get-command-invocation read
+    --instance-id <instance>. Before any of them the broker runs aws sts
+    get-caller-identity --profile <profile> and refuses unless the account
+    matches. login, logout, the rest of configure and sso, an operation
+    starting with create, delete, put, update, modify, terminate, stop,
+    start, upload, deploy, invoke, or run, --delete, s3 mb, rb, rm, and mv,
+    ssm start-session, any other send-command or get-command-invocation,
+    a credential-issuing operation or secret read such as secretsmanager
+    get-secret-value, --endpoint-url, --debug, any other upload, and any
+    other local path are refused; the operator runs aws login in their own terminal. A read
+    is verified, an upload, task, or command reversible. Outside a Session
+    this execs the real aws
   c3po harness launcher
     ask the broker to stage this Session's worktree file
     .config/hypr/launch-chromium-devtools.sh, or [launcher] path in the

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/ryangerardwilson/c3po/harness/internal/landlock"
 	"github.com/ryangerardwilson/c3po/harness/internal/seal"
@@ -30,20 +31,29 @@ const awsWait = 30 * time.Minute
 var awsCredentialEnv = []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_SHARED_CREDENTIALS_FILE"}
 
 var (
-	// awsChangeWords begin a subcommand or flag that changes the account.
+	// awsChangeWords begin an operation that changes the account. A flag is
+	// judged apart: --start-time on a read only narrows it.
 	awsChangeWords = map[string]bool{"create": true, "delete": true, "put": true, "update": true, "modify": true,
 		"terminate": true, "stop": true, "start": true, "upload": true, "deploy": true, "invoke": true, "run": true}
 	// awsReadWords begin a service operation that only reads.
 	awsReadWords = map[string]bool{"get": true, "list": true, "describe": true, "head": true}
 	// awsLoginCommands sign in, write ~/.aws, or read its history.
 	awsLoginCommands = map[string]bool{"login": true, "logout": true, "configure": true, "sso": true, "history": true}
+	// awsLoginReads are the operations of awsLoginCommands that only read.
+	awsLoginReads = map[string]bool{"configure list-profiles": true, "configure get": true,
+		"sso list-accounts": true, "sso list-account-roles": true}
+	// awsKeyNames are the configure names that hold a credential.
+	awsKeyNames = map[string]bool{"aws_access_key_id": true, "aws_secret_access_key": true, "aws_session_token": true}
+	// awsReadOps only read though their names do not start with a read word.
+	awsReadOps = map[string]bool{"cloudtrail lookup-events": true}
 	// awsCredentialOps hand out a credential or token, which stays with
 	// the broker like the operator's own.
 	awsCredentialOps = map[string]bool{"get-session-token": true, "get-federation-token": true, "get-delegated-access-token": true,
 		"get-web-identity-token": true, "get-login-password": true, "get-login": true, "get-token": true,
 		"get-authorization-token": true, "get-credentials-for-identity": true, "get-open-id-token": true,
 		"get-open-id-token-for-developer-identity": true, "get-cluster-credentials": true,
-		"get-cluster-credentials-with-iam": true, "get-role-credentials": true, "export-credentials": true}
+		"get-cluster-credentials-with-iam": true, "get-role-credentials": true, "export-credentials": true,
+		"generate-db-auth-token": true, "get-secret-value": true}
 	// awsGlobalValueFlags take the next word as their value.
 	awsGlobalValueFlags = map[string]bool{"--profile": true, "--region": true, "--output": true, "--query": true,
 		"--color": true, "--cli-read-timeout": true, "--cli-connect-timeout": true, "--cli-binary-format": true, "--ca-bundle": true}
@@ -52,7 +62,7 @@ var (
 		"--no-cli-pager": true, "--cli-auto-prompt": true, "--version": true, "--recursive": true, "--dryrun": true,
 		"--dry-run": true, "--quiet": true, "--follow-symlinks": true, "--only-show-errors": true, "--exact-timestamps": true,
 		"--size-only": true, "--human-readable": true, "--summarize": true, "--force-glacier-transfer": true,
-		"--ignore-glacier-warnings": true}
+		"--ignore-glacier-warnings": true, "--start-from-head": true}
 	// awsTokenFlags would send the operator's session token to another
 	// host or print it.
 	awsTokenFlags = map[string]string{
@@ -83,12 +93,13 @@ func (c awsCall) one(name string) (string, bool) {
 	return v[0], true
 }
 
-// awsConfig is the [aws] table: the uploads and ECS tasks the broker runs
-// for a Session. Neither has a default, so with no entry every upload and
-// every run stays refused.
+// awsConfig is the [aws] table: the uploads, ECS tasks, and SSM commands
+// the broker runs for a Session. None has a default, so with no entry every
+// upload, every run, and every send-command stays refused.
 type awsConfig struct {
-	Uploads []awsUpload `toml:"upload"`
-	Tasks   []awsTask   `toml:"task"`
+	Uploads  []awsUpload     `toml:"upload"`
+	Tasks    []awsTask       `toml:"task"`
+	Commands []awsSSMCommand `toml:"command"`
 }
 
 // awsUpload is one [[aws.upload]] entry: s3 cp and s3 sync may upload a
@@ -110,9 +121,20 @@ type awsTask struct {
 	Family  string `toml:"family"`
 }
 
-// awsGrant is what an [[aws.upload]] or [[aws.task]] entry lets one call
-// do: what names it for the Step, the profile the call names and the
-// account that profile must be, and, for an upload, its local source.
+// awsSSMCommand is one [[aws.command]] entry: ssm send-command may run
+// Document on Instance, and ssm get-command-invocation may read Instance,
+// with Profile, whose account must be Account.
+type awsSSMCommand struct {
+	Profile  string `toml:"profile"`
+	Account  string `toml:"account"`
+	Instance string `toml:"instance"`
+	Document string `toml:"document"`
+}
+
+// awsGrant is what an [[aws.upload]], [[aws.task]], or [[aws.command]]
+// entry lets one call do: what names it for the Step, the profile the call
+// names and the account that profile must be, and, for an upload, its
+// local source.
 type awsGrant struct {
 	what, profile, account, source string
 }
@@ -121,12 +143,14 @@ var (
 	awsAccountRE  = regexp.MustCompile(`^[0-9]{12}$`)
 	awsBucketRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 	awsRevisionRE = regexp.MustCompile(`^[0-9]+$`)
+	awsInstanceRE = regexp.MustCompile(`^i-[0-9a-f]{8,17}$`)
 )
 
-// check refuses an [[aws.upload]] or [[aws.task]] entry with an empty
-// field, an account that is not twelve digits, a bucket that is not a
-// bucket name, a prefix that is not a clean key ending in /, or a family
-// that names a revision.
+// check refuses an [[aws.upload]], [[aws.task]], or [[aws.command]] entry
+// with an empty field, an account that is not twelve digits, a bucket that
+// is not a bucket name, a prefix that is not a clean key ending in /, a
+// family that names a revision, an instance that is not an instance id, or
+// a document with a space.
 func (c awsConfig) check() error {
 	for _, u := range c.Uploads {
 		switch {
@@ -148,6 +172,18 @@ func (c awsConfig) check() error {
 			return fmt.Errorf("[[aws.task]] account %q is not twelve digits", t.Account)
 		case strings.Contains(t.Family, ":"):
 			return fmt.Errorf("[[aws.task]] family %q names a revision; name the family alone", t.Family)
+		}
+	}
+	for _, m := range c.Commands {
+		switch {
+		case m.Profile == "" || m.Account == "" || m.Instance == "" || m.Document == "":
+			return fmt.Errorf("[[aws.command]] needs profile, account, instance, and document")
+		case !awsAccountRE.MatchString(m.Account):
+			return fmt.Errorf("[[aws.command]] account %q is not twelve digits", m.Account)
+		case !awsInstanceRE.MatchString(m.Instance):
+			return fmt.Errorf("[[aws.command]] instance %q is not i- and 8 to 17 hexadecimal digits", m.Instance)
+		case strings.ContainsFunc(m.Document, unicode.IsSpace):
+			return fmt.Errorf("[[aws.command]] document %q holds a space", m.Document)
 		}
 	}
 	return nil
@@ -242,24 +278,94 @@ func awsRefusal(args []string, cfg awsConfig) (string, *awsGrant) {
 		if why := awsTokenFlags[f]; why != "" {
 			return why, nil
 		}
-		if word, _, _ := strings.Cut(strings.TrimPrefix(f, "--"), "-"); awsChangeWords[word] {
-			return fmt.Sprintf("%s changes the account; the operator runs it outside the Session", f), nil
+		if f == "--delete" {
+			return "--delete deletes what the source lacks; the operator runs it outside the Session", nil
 		}
 	}
 	switch {
 	case c.service == "" || c.service == "help" || c.op == "help" || len(c.positional) == 1 && c.positional[0] == "help":
 		return "", nil
-	case awsLoginCommands[c.service] && !(c.service == "configure" && c.op == "list-profiles" && len(c.positional) == 0):
-		return fmt.Sprintf("aws %s signs in or writes ~/.aws, and this Session has no desktop for a browser sign-in and cannot write ~/.aws; "+
-			"the operator runs aws login in their own terminal, and the Session then reads with aws --profile <name>", c.service), nil
+	case awsLoginCommands[c.service]:
+		return loginRefusal(c), nil
 	case c.service == "s3":
 		return s3Refusal(c, cfg)
-	case c.service == "ssm" && (c.op == "start-session" || c.op == "send-command"):
-		return fmt.Sprintf("ssm %s is a shell on the operator's machines, not a read", c.op), nil
+	case c.service == "ssm" && c.op == "start-session":
+		return "ssm start-session is a shell on the operator's machines, not a read", nil
+	case c.service == "ssm" && (c.op == "send-command" || c.op == "get-command-invocation"):
+		return cfg.commandRefusal(c)
 	case c.service == "ecs" && c.op == "run-task":
 		return cfg.taskRefusal(c)
 	}
 	return awsOpRefusal(c), nil
+}
+
+// loginRefusal allows the reads among the login commands: configure
+// list-profiles, configure get of a name that holds no credential, and
+// sso list-accounts and list-account-roles. The rest sign in or write
+// ~/.aws.
+func loginRefusal(c awsCall) string {
+	read := awsLoginReads[c.service+" "+c.op]
+	switch {
+	case read && c.op == "list-profiles":
+		read = len(c.positional) == 0
+	case read && c.op == "get":
+		if len(c.positional) != 1 {
+			return "configure get takes one name"
+		}
+		name := c.positional[0]
+		if awsKeyNames[strings.ToLower(name[strings.LastIndex(name, ".")+1:])] {
+			return fmt.Sprintf("configure get %s prints a credential, and the operator's credentials stay with the broker", name)
+		}
+	}
+	if read {
+		return ""
+	}
+	return fmt.Sprintf("aws %s signs in or writes ~/.aws, and this Session has no desktop for a browser sign-in and cannot write ~/.aws; "+
+		"the operator runs aws login in their own terminal, and the Session then reads with aws --profile <name>", c.service)
+}
+
+// awsCommandFlags are the flags ssm send-command and get-command-invocation
+// may carry beside the global flags: the ones the entry fixes and the
+// ones that name no target, instance, or document.
+var awsCommandFlags = map[string]map[string]bool{
+	"send-command":           {"--instance-ids": true, "--document-name": true, "--parameters": true, "--comment": true},
+	"get-command-invocation": {"--instance-id": true, "--command-id": true, "--plugin-name": true},
+}
+
+// commandRefusal is why ssm send-command or get-command-invocation is not
+// a command an [[aws.command]] entry names, or that entry's grant. The
+// instance, the document, and the profile are the boundary; the
+// parameters and the comment are the caller's.
+func (cfg awsConfig) commandRefusal(c awsCall) (string, *awsGrant) {
+	profile, _ := c.one("--profile")
+	fixed := len(c.positional) == 0
+	for _, f := range c.flags {
+		fixed = fixed && (awsCommandFlags[c.op][f] || awsGlobalValueFlags[f] || awsBoolFlags[f])
+	}
+	if fixed {
+		for _, m := range cfg.Commands {
+			if profile == m.Profile && commandNames(c, m) {
+				return "", &awsGrant{what: "ssm " + c.op + " on " + m.Instance + " with " + m.Document, profile: m.Profile, account: m.Account}
+			}
+		}
+	}
+	return fmt.Sprintf("ssm %s runs only with --instance-ids <instance> (one id), --document-name <document>, and --profile, "+
+		"or for get-command-invocation --instance-id <instance>, --command-id, and --profile, each given once, that one "+
+		"[[aws.command]] entry in the harness config names, beside only --parameters and --comment; "+
+		"the operator runs any other command outside the Session", c.op), nil
+}
+
+// commandNames reports whether c names m's instance, and for send-command
+// m's document, each once.
+func commandNames(c awsCall, m awsSSMCommand) bool {
+	if c.op == "get-command-invocation" {
+		instance, _ := c.one("--instance-id")
+		_, id := c.one("--command-id")
+		return instance == m.Instance && id
+	}
+	instances, _ := c.one("--instance-ids")
+	document, _ := c.one("--document-name")
+	return instances == m.Instance && document == m.Document
 }
 
 // taskRefusal is why ecs run-task is not a task an [[aws.task]] entry
@@ -291,7 +397,7 @@ func awsOpRefusal(c awsCall) string {
 		return fmt.Sprintf("%s %s changes the account; the operator runs it outside the Session", c.service, c.op)
 	case awsCredentialOps[c.op] || word == "assume":
 		return fmt.Sprintf("%s %s issues a credential, and the operator's credentials stay with the broker", c.service, c.op)
-	case c.service == "sts" || awsReadWords[word]:
+	case c.service == "sts" || awsReadWords[word] || awsReadOps[c.service+" "+c.op]:
 		return ""
 	}
 	return fmt.Sprintf("%s %s is not a get, list, describe, or head read, and the broker refuses what it cannot tell only reads", c.service, c.op)
@@ -359,7 +465,7 @@ func awsLocalPaths(args []string) []string {
 				out = append(out, p)
 			}
 		}
-	case c.service != "s3":
+	case c.service != "s3" && c.service != "configure":
 		for _, p := range c.positional {
 			if p != "help" {
 				out = append(out, p)
