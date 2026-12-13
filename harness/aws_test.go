@@ -852,3 +852,23 @@ func TestAWSPolicyDocument(t *testing.T) {
 		t.Errorf("%v", got)
 	}
 }
+
+// An allow row added to the config file is visible on the next read. The
+// broker does not keep the copy it loaded at start.
+func TestAWSRereadsAGrant(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	writeFile(t, path, ""+
+		"[[aws.policy]]\nprofile = \"p\"\naccount = \"123456789012\"\nrole = \"r\"\n\n"+
+		"[[aws.policy.allow]]\naction = \"s3:PutObject\"\nresource = \"arn:aws:s3:::b/p/*\"\n")
+	b := &Broker{ConfigFile: path}
+	got, err := b.awsGrants()
+	if err != nil || len(got.Policies) != 1 || len(got.Policies[0].Allow) != 1 {
+		t.Fatalf("first read: %v %+v", err, got.Policies)
+	}
+	writeFile(t, path, readFile(t, path)+
+		"\n[[aws.policy.allow]]\naction = \"kms:GenerateDataKey\"\nresource = \"arn:aws:kms:us-east-2:123456789012:key/86f9bb00-cd05-4766-9981-710a1aadd119\"\n")
+	got, err = b.awsGrants()
+	if err != nil || len(got.Policies) != 1 || len(got.Policies[0].Allow) != 2 || got.Policies[0].Allow[1].Action != "kms:GenerateDataKey" {
+		t.Fatalf("second read: %v %+v", err, got.Policies)
+	}
+}

@@ -31,6 +31,11 @@ type Broker struct {
 	Sockets string
 	Host    Host
 	Config  Config
+	// ConfigFile is the harness config this broker was loaded from. AWS
+	// grants are read from it on each call, so an allow row added while a
+	// session is open takes effect without a restart. Empty in tests that
+	// set Config directly.
+	ConfigFile string
 	// Env is the environment an agent's is made from.
 	Env []string
 	// AllowKernelGaps is the operator's --allow-kernel-gaps: every sandbox

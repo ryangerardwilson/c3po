@@ -817,6 +817,20 @@ func resolveExisting(path string) string {
 	}
 }
 
+// awsGrants is the AWS allowlist. A broker loaded from a config file reads
+// that file again, so the operator can add an allow row while the session
+// is open. A broker with no file uses the config it was given.
+func (b *Broker) awsGrants() (awsConfig, error) {
+	if b.ConfigFile == "" {
+		return b.Config.AWS, nil
+	}
+	cfg, err := LoadConfig(b.ConfigFile)
+	if err != nil {
+		return awsConfig{}, err
+	}
+	return cfg.AWS, nil
+}
+
 // aws runs one aws read, or an upload, ECS task, SSM command, or IAM role
 // policy the harness config names, for the Session outside its sandbox,
 // with the operator's environment and home, so aws reads ~/.aws there and
@@ -836,7 +850,11 @@ func (b *Broker) aws(s *Session, req brokerwire.Request, stdout, stderr io.Write
 		return code
 	}
 	dir := or(req.Dir, s.Worktree)
-	why, grant := awsRefusal(req.Args, b.Config.AWS)
+	grants, err := b.awsGrants()
+	if err != nil {
+		return refuse(err.Error(), 1)
+	}
+	why, grant := awsRefusal(req.Args, grants)
 	if why == "" {
 		why = s.awsPathRefusal(req.Args, dir, b.Host.Home)
 	}
