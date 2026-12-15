@@ -94,7 +94,7 @@ func TestGHRefusesWhatIsNotAllowed(t *testing.T) {
 	needLandlock(t)
 	w := ghWorld(t)
 	s := w.session()
-	cmds := []string{"gh alias set x '!id'", "gh gist create a.txt", "gh repo delete o/r --yes", "gh ssh-key add k.pub", "gh api user"}
+	cmds := []string{"gh alias set x '!id'", "gh gist create a.txt", "gh repo delete o/r --yes", "gh ssh-key add k.pub", "gh api -X POST user"}
 	for _, cmd := range cmds {
 		out, code := w.inside(s, s.Worktree, "sh", "-c", cmd)
 		if code == 0 || strings.Contains(out, "fake gh") || !strings.Contains(out, "does not run it") {
@@ -132,6 +132,7 @@ func TestGHAllowlist(t *testing.T) {
 		{"run", "watch", "9"}, {"run", "watch", "9", "-R", "o/r"}, {"run", "view", "9", "--repo", "o/r"},
 		{"pr", "view", "7", "-R", "o/r"}, {"pr", "checks", "7", "-R", "o/r"}, {"pr", "diff", "-R", "o/r", "7"},
 		{"pr", "list", "-R", "o/r"}, {"run", "list", "-R", "o/r"}, {"run", "list", "--repo", "o/r", "--limit", "3"},
+		{"api", "user"}, {"api", "-X", "GET", "orgs/o/repos?sort=pushed&per_page=15"}, {"api", "--method", "GET", "user"},
 		{"run", "list", "--workflow", "deploy.yml"}, {"run", "list", "--branch", "release/next"}, {"run", "list", "--commit", "abc1234"},
 		{"run", "list", "--commit", strings.Repeat("A", 40)}, {"run", "list", "-R", "o/r", "--workflow", "Deploy_1-x", "--branch", "a.b/c_d-e", "--commit", "0123456789abcdef"},
 	} {
@@ -140,7 +141,7 @@ func TestGHAllowlist(t *testing.T) {
 		}
 	}
 	for _, argv := range [][]string{
-		nil, {"alias", "set", "x", "!id"}, {"gist", "create"}, {"repo", "delete"}, {"ssh-key", "add"}, {"api", "user"},
+		nil, {"alias", "set", "x", "!id"}, {"gist", "create"}, {"repo", "delete"}, {"ssh-key", "add"}, {"api", "-X", "POST", "user"}, {"api", "user", "-f", "a=b"},
 		{"auth", "token"}, {"auth", "login"}, {"auth", "logout"}, {"auth", "refresh"}, {"auth", "switch"}, {"auth", "status"},
 		{"auth", "status", "-t"}, {"auth", "status", "--show-token"}, {"run", "list", "-t"},
 		{"run", "view"}, {"run", "view", "12a"}, {"run", "view", "1", "2"}, {"run", "view", "--log", "1"},
@@ -731,5 +732,55 @@ func TestPromoteRules(t *testing.T) {
 		if _, err := load(rules); err == nil {
 			t.Errorf("accepted %q", rules)
 		}
+	}
+}
+
+// gh api reads: a GET, with or without -X GET or --method GET, and an
+// endpoint whose query string holds ? and &, run in the broker as
+// gh api --method GET <endpoint>, from the worktree or the scratch. A
+// write, a field, an input, a jq filter, and a second endpoint are refused
+// and gh does not start.
+func TestGHAPIReadsAndRefusesAWrite(t *testing.T) {
+	needLandlock(t)
+	w := ghWorld(t)
+	s := w.session()
+	for _, c := range []struct{ dir, cmd, want string }{
+		{s.Worktree, "gh api 'orgs/wiom-tech/repos?sort=pushed&per_page=15'", "fake gh api --method GET orgs/wiom-tech/repos?sort=pushed&per_page=15"},
+		{s.Worktree, "gh api 'search/commits?q=fix+repo:o/r&sort=author-date'", "fake gh api --method GET search/commits?q=fix+repo:o/r&sort=author-date"},
+		{s.Worktree, "gh api -X GET user", "fake gh api --method GET user"},
+		{s.Scratch, "gh api --method GET repos/o/r", "fake gh api --method GET repos/o/r"},
+	} {
+		out, code := w.inside(s, c.dir, "sh", "-c", c.cmd)
+		if code != 0 || !strings.Contains(out, c.want+"\n") {
+			t.Fatalf("%s: %d %s", c.cmd, code, out)
+		}
+	}
+	refused := []string{"gh api -X POST repos/o/r/issues", "gh api --method PATCH repos/o/r", "gh api repos/o/r/issues -f title=x",
+		"gh api repos/o/r/issues -F n=1", "gh api --input body.json repos/o/r", "gh api user --jq .login", "gh api user extra",
+		"gh api -X GET -X GET user", "gh api 'user;id'", "gh api 'user|id'", "gh api"}
+	for _, cmd := range refused {
+		out, code := w.inside(s, s.Worktree, "sh", "-c", cmd)
+		if code == 0 || strings.Contains(out, "fake gh") || !strings.Contains(out, "does not run it") {
+			t.Fatalf("%s: %d %s", cmd, code, out)
+		}
+	}
+	if n, err := countWhere("harness_step", "session_id = "+q(s.ID)+" AND outcome = 'refused' AND action = 'run'"); err != nil || n != len(refused) {
+		t.Fatalf("refused steps %d %v", n, err)
+	}
+	if n, err := countWhere("harness_step", "session_id = "+q(s.ID)+" AND outcome = 'executed' AND action = 'run'"); err != nil || n != 4 {
+		t.Fatalf("executed steps %d %v", n, err)
+	}
+}
+
+// The metacharacter ban stays on every other shape: & in a run list
+// branch is still refused.
+func TestGHAPIKeepsTheBanElsewhere(t *testing.T) {
+	for _, argv := range [][]string{{"run", "list", "--branch", "a&b"}, {"pr", "view", "1?x"}, {"pr", "list", "-R", "o/r&x"}} {
+		if why := ghRefusal(argv); why == "" {
+			t.Fatalf("%v was allowed", argv)
+		}
+	}
+	if why := ghRefusal([]string{"api", "repos/o/r/pulls?state=open&per_page=5"}); why != "" {
+		t.Fatalf("a GET was refused: %s", why)
 	}
 }

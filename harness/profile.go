@@ -267,7 +267,9 @@ func desktopMatch(entry string, argv []string) bool {
 }
 
 // taskConfig is one [[task]] entry. Promote are the rules by which the
-// broker merges a pull request on that repo's origin.
+// broker merges a pull request on that repo's origin. Agents still parses,
+// so an older config loads, and grants and refuses nothing: every agent
+// may open a task on a listed repo.
 type taskConfig struct {
 	Repo    string        `toml:"repo"`
 	Agents  []string      `toml:"agents"`

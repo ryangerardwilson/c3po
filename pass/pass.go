@@ -31,8 +31,12 @@ Vaults, items, copy, and delete go through nebula crypt.
 create, edit, show, and search stay on nebula crypt.
 `
 
-// Run runs nebula crypt. args are the words after pass.
+// Run runs nebula crypt, or with map prints which credential name reaches
+// which org and repo. args are the words after pass.
 func Run(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "map" {
+		return mapCommand(args[1:], stdout, stderr)
+	}
 	return execNebula(append([]string{"crypt"}, args...), stdout, stderr)
 }
 

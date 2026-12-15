@@ -133,8 +133,8 @@ func TestATaskPastTheLimitIsRefused(t *testing.T) {
 	}
 }
 
-// A repo or an agent missing from [[task]] is refused with task_scope,
-// and no Session or worktree is made.
+// A repo missing from [[task]] is refused with task_scope, and no
+// Session or worktree is made.
 func TestATaskOnAnUnlistedRepoIsRefused(t *testing.T) {
 	w := newWorld(t)
 	w.broker.Config.Spawn = Limits{Depth: 2, FanOut: 8, Budget: 16}
@@ -143,7 +143,6 @@ func TestATaskOnAnUnlistedRepoIsRefused(t *testing.T) {
 	unlisted := newRepo(t, map[string]string{"g.txt": "g\n"})
 	w.broker.Config.Tasks = []taskConfig{{Repo: other, Agents: []string{"codex"}}}
 	for _, c := range []struct{ repo, want string }{
-		{other, "claude is not listed for"},
 		{unlisted, "is not listed under [[task]]"},
 		{t.TempDir(), "not inside a git repository"},
 	} {
@@ -156,13 +155,33 @@ func TestATaskOnAnUnlistedRepoIsRefused(t *testing.T) {
 	if n, _ := countWhere("harness_session", "1 = 1"); n != 1 {
 		t.Fatalf("%d sessions", n)
 	}
-	for _, repo := range []string{other, unlisted} {
+	for _, repo := range []string{unlisted} {
 		if list, _ := git(repo, "worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 1 {
 			t.Fatalf("worktrees of %s: %s", repo, list)
 		}
 	}
 	if entries, _ := os.ReadDir(filepath.Join(w.broker.Root, "sessions")); len(entries) != 1 {
 		t.Fatalf("session directories %v", entries)
+	}
+}
+
+// A repo under [[task]] is the operator's for every agent: an entry that
+// lists only grok, or no agent, still takes claude, codex, and grok, and
+// an unlisted repo is still refused.
+func TestAListedRepoTakesEveryAgent(t *testing.T) {
+	w := newWorld(t)
+	grokOnly := newRepo(t, map[string]string{"f.txt": "f\n"})
+	none := newRepo(t, map[string]string{"h.txt": "h\n"})
+	unlisted := newRepo(t, map[string]string{"g.txt": "g\n"})
+	w.broker.Config.Tasks = []taskConfig{{Repo: grokOnly, Agents: []string{"grok"}}, {Repo: none}}
+	for _, repo := range []string{grokOnly, none} {
+		want, _ := filepath.EvalSymlinks(repo)
+		if got, why := w.broker.taskScope(repo); got != filepath.Clean(want) || why != "" {
+			t.Fatalf("%s: %q %q", repo, got, why)
+		}
+	}
+	if got, why := w.broker.taskScope(unlisted); got != "" || !strings.Contains(why, "is not listed under [[task]]") {
+		t.Fatalf("unlisted: %q %q", got, why)
 	}
 }
 

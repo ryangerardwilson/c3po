@@ -120,25 +120,8 @@ func (b *Broker) open(o openSpec) (*Session, error) {
 	if err := s.makeDirs(); err != nil {
 		return nil, err
 	}
-	if err := writeShim(s.bin(), "tesseract", b.Self, "harness tesseract"); err != nil {
+	if err := writeSessionShims(s.bin(), b.Self); err != nil {
 		return nil, err
-	}
-	if err := writeShim(s.bin(), "gh", b.Self, "harness gh"); err != nil {
-		return nil, err
-	}
-	if err := writeShim(s.bin(), "nebula", b.Self, "harness nebula"); err != nil {
-		return nil, err
-	}
-	if err := writeShim(s.bin(), "aws", b.Self, "harness aws"); err != nil {
-		return nil, err
-	}
-	if err := writePathFile(s.bin()); err != nil {
-		return nil, err
-	}
-	for _, name := range shimNames {
-		if err := writeShim(s.bin(), name, b.Self, name); err != nil {
-			return nil, err
-		}
 	}
 	if o.Adopt != "" {
 		if err := s.ensureWorktree(); err != nil {
@@ -180,6 +163,29 @@ func (b *Broker) open(o openSpec) (*Session, error) {
 		return nil, err
 	}
 	return s, recordSessionHook(s)
+}
+
+// brokeredTools are the programs whose shim in a Session's bin runs c3po
+// harness <name>, which asks the broker.
+var brokeredTools = append([]string{"tesseract", "gh", "nebula", "aws"}, containerCLIs...)
+
+// writeSessionShims writes a Session's bin: a shim for each brokered tool,
+// the path file, and the agent shims.
+func writeSessionShims(bin, self string) error {
+	for _, name := range brokeredTools {
+		if err := writeShim(bin, name, self, "harness "+name); err != nil {
+			return err
+		}
+	}
+	if err := writePathFile(bin); err != nil {
+		return err
+	}
+	for _, name := range shimNames {
+		if err := writeShim(bin, name, self, name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // adopt points s at an existing harness worktree instead of a new one.

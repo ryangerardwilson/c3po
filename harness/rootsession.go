@@ -59,6 +59,8 @@ func (l Launcher) launchRoot(agent string, args []string, pane string) int {
 	code := 1
 	if err := b.listen(s); err != nil {
 		fmt.Fprintln(l.Stderr, "c3po: broker:", err)
+	} else if err := l.prepareIn(l.Dir); err != nil {
+		fmt.Fprintln(l.Stderr, "c3po: fork:", err)
 	} else {
 		code = b.runUnconfined(s, l.Dir, args, l.Stdin, l.Stdout, l.Stderr)
 	}

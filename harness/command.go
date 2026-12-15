@@ -186,10 +186,14 @@ the launcher's broker, from inside a Session, and its setup outside
     <text> or pr create --fill, each with optional --draft and --base
     <branch>, runs only while the worktree's HEAD is this Session's branch
     and is reversible. A title or body may hold any punctuation but no
-    newline. Any other command or flag (--json, --jq, --template, a merge
-    method, --admin, --auto, --delete-branch, --body, --head, --web among
-    them), a shell metacharacter, or a request from outside the worktree
-    is refused. Outside a Session this execs the real gh
+    newline. gh api <endpoint>, with at most one -X GET or --method GET,
+    runs as gh api --method GET <endpoint>; the endpoint is one argument
+    and may hold ?, &, and =, and another method, a field, --input, --jq,
+    and a second endpoint are refused. Any other command or flag (--json,
+    --jq, --template, a merge method, --admin, --auto, --delete-branch,
+    --body, --head, --web among them), a shell metacharacter, or a request
+    from outside the worktree, scratch, and build directory is refused.
+    Outside a Session this execs the real gh
   c3po harness gh apply --session <id> --expect-hash <sha256>
     the operator, outside every Session, runs the merge that Session
     staged, with the operator's environment. The hash is the one the stage
@@ -215,6 +219,16 @@ the launcher's broker, from inside a Session, and its setup outside
     from the Session. The broker does not judge the command: every
     subcommand, flag, and path runs, and the Step is reversible. Outside a
     Session this execs the real aws
+  c3po harness docker|podman|supabase <args...>
+    what the docker, podman, and supabase shims in a Session run. Inside a
+    Session the broker runs the operator's program outside the sandbox
+    with the operator's environment, home, and groups, so the daemon
+    socket and the container store are the operator's, in the request's
+    directory when it is in the Session's worktree, scratch, or build
+    directory, for at most 30 minutes. It does not judge the command, and
+    the Step is reversible. The docker socket stays hidden from the
+    Session and is not proxied. A missing program is exit 127. Outside a
+    Session this execs the real program
   c3po harness launcher
     ask the broker to stage this Session's worktree file
     .config/hypr/launch-chromium-devtools.sh, or [launcher] path in the
@@ -332,6 +346,11 @@ the launcher's broker, from inside a Session, and its setup outside
     requesting pane is told to restart. root usage shows root shrinking:
     interventionist and jfdi runs per ISO week, the unexplained jfdi runs,
     and interventions per guard, a guard cited twice marked a repeat
+  c3po fork <session> <position>
+    the operator, from a shell pane outside every Session, starts in this
+    pane the agent of that peer's open Session, going on with its
+    conversation under a new id in a new Session and worktree; tesseract
+    fork runs it (c3po help -f fork)
   c3po harness gaps
     print what this kernel's Landlock cannot enforce. When it names
     anything, c3po claude, codex, and grok refuse to start unless the
@@ -402,6 +421,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return nebulaCommand(args[1:], stdout, stderr)
 	case "aws":
 		return awsCommand(args[1:], stdout, stderr)
+	case "docker", "podman", "supabase":
+		return containerCommand(args[0], args[1:], stdout, stderr)
 	case "launcher":
 		return launcherCommand(args[1:], stdout, stderr)
 	}

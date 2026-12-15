@@ -17,8 +17,8 @@ import (
 )
 
 // TestMain lets the test binary stand in for c3po inside a sandbox:
-// __confine, ast, harness, skills, pass, and claude run as c3po would, and dial
-// connects to a UNIX socket.
+// __confine, ast, harness, skills, pass, claude, codex, and grok run as c3po
+// would, and dial connects to a UNIX socket.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -32,8 +32,8 @@ func TestMain(m *testing.M) {
 			os.Exit(skills.Run(os.Args[2:], os.Stdout, os.Stderr))
 		case "pass":
 			os.Exit(pass.Run(os.Args[2:], os.Stdout, os.Stderr))
-		case "claude":
-			os.Exit(Agent("claude")(os.Args[2:], os.Stdout, os.Stderr))
+		case "claude", "codex", "grok":
+			os.Exit(Agent(os.Args[1])(os.Args[2:], os.Stdout, os.Stderr))
 		case "dial":
 			conn, err := net.Dial("unix", os.Args[2])
 			if err != nil {

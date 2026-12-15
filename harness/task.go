@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"slices"
 
 	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 	"github.com/ryangerardwilson/c3po/internal/sqlxdb"
@@ -88,7 +87,7 @@ func (b *Broker) task(requester *Session, req brokerwire.Request, stdout, stderr
 	if why := b.overLimit(requester); why != "" {
 		return refuse("spawn_limit", why)
 	}
-	repo, why := b.taskScope(r.repo, r.agent)
+	repo, why := b.taskScope(r.repo)
 	if why != "" {
 		return refuse("task_scope", why)
 	}
@@ -159,21 +158,19 @@ func (b *Broker) openTask(requester *Session, p Profile, repo string, r taskRequ
 	return s, "", nil
 }
 
-// taskScope is the git root of path, with symlinks resolved, when it and
-// agent are listed under [[task]], or why the task is refused.
-func (b *Broker) taskScope(path, agent string) (string, string) {
+// taskScope is the git root of path, with symlinks resolved, when it is
+// listed under [[task]], or why the task is refused. A listed repo is the
+// operator's for every agent: an entry's agents still parse and neither
+// grant nor refuse.
+func (b *Broker) taskScope(path string) (string, string) {
 	repo := resolvedRoot(path)
 	if repo == "" {
 		return "", fmt.Sprintf("%s is not inside a git repository", path)
 	}
 	for _, t := range b.Config.Tasks {
-		if resolvedRoot(expand(t.Repo, b.Host.Home)) != repo {
-			continue
-		}
-		if slices.Contains(t.Agents, agent) {
+		if resolvedRoot(expand(t.Repo, b.Host.Home)) == repo {
 			return repo, ""
 		}
-		return "", fmt.Sprintf("%s is not listed for %s under [[task]] in %s", agent, repo, ConfigPath(b.Host.Home))
 	}
 	return "", fmt.Sprintf("%s is not listed under [[task]] in %s", repo, ConfigPath(b.Host.Home))
 }

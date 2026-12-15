@@ -25,6 +25,10 @@ type Launcher struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
+	// prepare runs with the directory the agent will start in, once its
+	// Session exists and before the agent starts: a fork copies the source
+	// conversation where the agent looks for it.
+	prepare func(dir string) error
 }
 
 // allowKernelGaps is the operator's flag to start agents on a kernel whose
@@ -66,6 +70,9 @@ func stripAllowKernelGaps(args []string) ([]string, bool) {
 func (l Launcher) Launch(agent string, args []string) int {
 	args, allow := stripAllowKernelGaps(args)
 	if sock := brokerwire.Socket(); sock != "" && os.Getenv(brokerwire.SessionEnv) != "" {
+		if agentRead(agent, args) {
+			return agentReadCall(sock, agent, l.Dir, args, l.Stdout, l.Stderr)
+		}
 		if agent == "grok" {
 			if _, resume, _ := grokResumeFlag(args); resume {
 				return l.execAgent(agent, args)
@@ -98,7 +105,7 @@ func (l Launcher) Launch(agent string, args []string) int {
 		return 1
 	}
 	adopt := ""
-	if p.Name == "grok" {
+	if p.Name == "grok" && !slices.Contains(args, forkSessionFlag) {
 		dir, resume, err := grokResumeWorktree(b.Host.Home, b.Root, repo, args)
 		if err != nil {
 			fmt.Fprintln(l.Stderr, "c3po:", err)
@@ -130,6 +137,15 @@ func (l Launcher) Launch(agent string, args []string) int {
 			report(l.Stderr, s, closed)
 			return 1
 		}
+	}
+	if err := l.prepareIn(s.Worktree); err != nil {
+		fmt.Fprintln(l.Stderr, "c3po: fork:", err)
+		closed, cerr := b.close(s)
+		if cerr != nil {
+			fmt.Fprintln(l.Stderr, "c3po: close:", cerr)
+		}
+		report(l.Stderr, s, closed)
+		return 1
 	}
 	code := l.serve(s, repo, args)
 	closed, err := b.close(s)
@@ -433,7 +449,12 @@ start an agent inside the harness
   tool reaches only its subagents, peers are reached with c3po harness
   send, root cannot be messaged, and jfdi and intervene are how it asks
   the operator ([agents.<name>] prompt_args in the harness config).
-  Inside a Session, the same command asks the broker for a child Session.
+  Inside a Session, the same command asks the broker for a child Session,
+  whichever agent the Session runs. --help, -h, help, --version, and
+  version alone, and grok export, open none: the broker runs the agent's
+  program with only the Session's scratch writable and returns its output,
+  and grok export writes only into the scratch. c3po grok --resume with
+  --fork-session opens a new worktree.
   When c3po harness gaps names anything this kernel's Landlock cannot
   enforce, the launch is refused unless the operator passes
   --allow-kernel-gaps, which the agent never sees.

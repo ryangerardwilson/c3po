@@ -37,6 +37,7 @@ var apps = map[string]runFunc{
 	"clippy":   clippy.Run,
 	"deport":   deport.Run,
 	"dirt":     dirt.Run,
+	"fork":     harness.Fork,
 	"gcal":     gcal.Run,
 	"gdrive":   gdrive.Run,
 	"gmail":    gmail.Run,

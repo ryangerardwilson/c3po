@@ -49,6 +49,8 @@ type ghRequest struct {
 	Workflow string
 	Branch   string
 	Commit   string
+	// Endpoint is the one argument of gh api.
+	Endpoint string
 }
 
 // flag is the field of r the agent's flag name fills and the form its
@@ -93,10 +95,13 @@ func ghRefusal(argv []string) string {
 // since the broker composes every flag it runs. Everything else, the token,
 // the login, aliases, gists, repos, keys, the API, pr close, and pr
 // comment among it, is refused. pr create has its own shape,
-// prCreateRefusal.
+// prCreateRefusal, and so does gh api, parseGHAPI.
 func parseGH(argv []string) (ghRequest, string) {
 	if prCreate(argv) {
 		return ghRequest{Shape: "pr create"}, prCreateRefusal(argv[2:])
+	}
+	if len(argv) > 0 && argv[0] == "api" {
+		return parseGHAPI(argv[1:])
 	}
 	var r ghRequest
 	for _, a := range argv {
@@ -148,14 +153,58 @@ func parseGH(argv []string) (ghRequest, string) {
 	return r, ""
 }
 
+// ghAPIMeta are the characters a gh api endpoint may not hold. ?, &, and =
+// may stand in a query string: the broker execs gh, and no shell reads it.
+const ghAPIMeta = "!$`;|<>\n"
+
+// parseGHAPI reads gh api <endpoint> [-X GET | --method GET], args being
+// the words after api. The endpoint is one argument that does not start
+// with -; the method, when given, is GET and given once. Any other method,
+// a field (-f, -F, --field, --raw-field), --input, --jq, --template,
+// --paginate, any other flag, and a second positional are refused, so the
+// request only reads.
+func parseGHAPI(args []string) (ghRequest, string) {
+	r := ghRequest{Shape: "api"}
+	method := ""
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-X" || a == "--method":
+			if method != "" {
+				return r, "gh api takes -X GET or --method GET once"
+			}
+			if i+1 >= len(args) || args[i+1] != "GET" {
+				return r, fmt.Sprintf("gh api %s takes only GET; the broker runs no write", a)
+			}
+			method = "GET"
+			i++
+		case strings.HasPrefix(a, "-"):
+			return r, fmt.Sprintf("the flag %q is not allowed with gh api; it takes one endpoint and -X GET or --method GET", a)
+		case r.Endpoint != "":
+			return r, fmt.Sprintf("gh api takes one endpoint, not also %q", a)
+		case strings.ContainsAny(a, ghAPIMeta):
+			return r, fmt.Sprintf("%q holds a shell metacharacter", a)
+		default:
+			r.Endpoint = a
+		}
+	}
+	if r.Endpoint == "" {
+		return r, "gh api needs an endpoint"
+	}
+	return r, ""
+}
+
 // argv is the gh command line the broker runs for r: the shape, the
 // number, --repo with the broker's own slug when it has one, --limit, the
 // run list filters, and the flags the broker owns, the fixed --json of pr
 // view and run view and --exit-status of run watch. pr create runs as the
 // agent gave it, since prCreateRefusal allows only its fixed flags.
 func (r ghRequest) argv(agent []string, slug string) []string {
-	if r.Shape == "pr create" {
+	switch r.Shape {
+	case "pr create":
 		return agent
+	case "api":
+		return []string{"api", "--method", "GET", r.Endpoint}
 	}
 	argv := strings.Fields(r.Shape)
 	if r.Number != "" {
@@ -448,8 +497,8 @@ func (b *Broker) gh(s *Session, req brokerwire.Request, stdout, stderr io.Writer
 	if why != "" {
 		return refuse(detail+": "+why+"; the broker does not run it", 1)
 	}
-	if req.Dir != "" && !within(s.Worktree, req.Dir) {
-		return refuse(fmt.Sprintf("%s was asked from %s, outside this Session's worktree; the broker does not run it", detail, req.Dir), 1)
+	if req.Dir != "" && !s.ownsDir(req.Dir) {
+		return refuse(fmt.Sprintf("%s was asked from %s, outside this Session's worktree, scratch, and build directory; the broker does not run it", detail, req.Dir), 1)
 	}
 	slug := ""
 	if r.Repo != "" || r.Shape == "pr merge" || r.Shape == "run watch" {

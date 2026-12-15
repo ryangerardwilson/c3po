@@ -105,6 +105,13 @@ func (s *Session) policy(h Host, others []string) landlock.Policy {
 	}
 }
 
+// scratchEnv and worktreeEnv name a Session's scratch directory and
+// worktree, as absolute paths, in its agent's environment.
+const (
+	scratchEnv  = "C3PO_SCRATCH"
+	worktreeEnv = "C3PO_WORKTREE"
+)
+
 // strippedEnv never reaches a sandbox: escape sockets and the 1Password
 // token.
 var strippedEnv = []string{
@@ -115,7 +122,10 @@ var strippedEnv = []string{
 // agentEnv is base without escape sockets, the token, an AWS credential,
 // or any agent's credentials, plus the Session's variables and this agent's credentials.
 // Temporary files and caches go to the scratch and build directories, and
-// the Session's shims come first on PATH. BASH_ENV and ENV name the bin's
+// the Session's shims come first on PATH. C3PO_SCRATCH and C3PO_WORKTREE
+// name the Session's directories. mise's state and bun's package cache go
+// to the build directory, since ~/.local/state and ~/.bun are not writable;
+// HOME and XDG_STATE_HOME stay the operator's. BASH_ENV and ENV name the bin's
 // path file, so a script whose shell put ~/.local/bin first still runs the
 // shims.
 func (s *Session) agentEnv(base, strip, creds []string) []string {
@@ -125,7 +135,8 @@ func (s *Session) agentEnv(base, strip, creds []string) []string {
 			drop[name] = true
 		}
 	}
-	for _, name := range []string{brokerwire.SessionEnv, brokerwire.SocketEnv, "C3PO_ACTOR", "TMPDIR", "XDG_CACHE_HOME", "GOCACHE", "PATH", "BASH_ENV", "ENV"} {
+	for _, name := range []string{brokerwire.SessionEnv, brokerwire.SocketEnv, "C3PO_ACTOR", "TMPDIR", "XDG_CACHE_HOME", "GOCACHE", "PATH", "BASH_ENV", "ENV",
+		scratchEnv, worktreeEnv, "MISE_STATE_DIR", "BUN_INSTALL_CACHE_DIR"} {
 		drop[name] = true
 	}
 	path := s.bin()
@@ -149,6 +160,10 @@ func (s *Session) agentEnv(base, strip, creds []string) []string {
 		"TMPDIR="+filepath.Join(s.Scratch, "tmp"),
 		"XDG_CACHE_HOME="+filepath.Join(s.Build, "cache"),
 		"GOCACHE="+filepath.Join(s.Build, "go-build"),
+		scratchEnv+"="+s.Scratch,
+		worktreeEnv+"="+s.Worktree,
+		"MISE_STATE_DIR="+filepath.Join(s.Build, "mise-state"),
+		"BUN_INSTALL_CACHE_DIR="+filepath.Join(s.Build, "bun-cache"),
 	)
 	return append(out, creds...)
 }

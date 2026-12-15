@@ -115,6 +115,12 @@ func (b *Broker) handler(s *Session) brokerwire.Handler {
 			return b.crypt(s, req, stdout, stderr)
 		case "aws":
 			return b.aws(s, req, stdout, stderr)
+		case "container":
+			return b.container(s, req, stdout, stderr)
+		case "agentread":
+			return b.agentReadOp(s, req, stdout, stderr)
+		case "passmap":
+			return b.passMap(s, req, stdout, stderr)
 		case "launcher":
 			return b.launcher(s, req, stdout, stderr)
 		case "send":

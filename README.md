@@ -75,16 +75,17 @@ claude
 c3po claude [args...]
 c3po codex [args...]
 c3po grok [args...]
+c3po fork <session> <position>
 ```
 
-`claude`, `codex`, and `grok` are these commands. Where the agent runs depends on the tmux session, which c3po asks tesseract about:
+`claude`, `codex`, and `grok` are these commands. `c3po fork genie 1`, typed in a shell pane, starts the agent of `genie 1` there, forked into a new Session. Where the agent runs depends on the tmux session, which c3po asks tesseract about:
 
 - In a managed work session, the agent runs confined in its own Session, as the pane's peer.
 - In a tmux session that is not managed, c3po first runs `tesseract manage session <name>` for it. A name tesseract refuses stops the start, and nothing is renamed.
 - Outside tmux, from a terminal or a pipe, the agent runs confined in that process, in a Session with no peer. No tmux session is made, so Super+T gains no tile and the agent ends when the terminal closes. `c3po harness whoami` says it has no peer.
 - In the `root` session, the agent is the operator's own. It is not confined: it has your files, network, clipboard, credentials, and Wayland, and the harness guarantees nothing about what it does. c3po still records it as a Session on the pane's root peer, and `c3po harness whoami` and `inbox` work. It is not a jfdi request and waits for no release. An agent it starts in that pane is root again.
 
-Inside a confined Session, the same names open a child Session.
+Inside a confined Session, the same names open a child Session; `--help`, `version`, and `grok export` open none.
 
 Arguments go to the agent unchanged, but a confined Claude never runs in `bypassPermissions`: it is uid 0 there, and the harness is the gate. c3po drops `--dangerously-skip-permissions` and `--permission-mode bypassPermissions`, and when no other `--permission-mode` is left it adds `default`, or `dontAsk` for a `-p` run, so a `defaultMode` of `bypassPermissions` in `~/.claude/settings.json` applies only to Claude outside the harness and in `root`. `c3po grok --resume` reopens that Grok session's worktree. When the agent exits, c3po runs the configured checks, reports bypasses, and closes the Session. The agent's work stays on the branch `c3po/<session-id>` for you to merge.
 
@@ -97,8 +98,10 @@ These are what an agent runs. Each is a request to the broker.
 | Command | What it does |
 |---|---|
 | `c3po ast patch`, `create`, `append`, `delete`, `move`, `apply` | Change files in the Session's worktree, by hash |
-| `claude`, `codex`, `grok` | Open a child Session |
-| `c3po harness task --repo <path> [--read-only] <agent>` | Open a Session on another repository listed under `[[task]]` |
+| `claude`, `codex`, `grok` | Open a child Session; `--help`, `version`, and `grok export` print through the broker and open none |
+| `c3po harness task --repo <path> [--read-only] <agent>` | Open a Session on another repository listed under `[[task]]`, with any agent |
+| `docker`, `podman`, `supabase` | Run the operator's CLI outside the sandbox; the docker socket stays hidden |
+| `c3po pass map` | Print which credential name reaches which org and repo, from `~/.config/c3po/github.toml`; no secret |
 | `c3po harness merge <child-session>` | Merge a closed child and run the checks; a failed check reverses the merge |
 | `c3po harness commit [-m <message>]` | Commit the Session's worktree on its branch, hooks off |
 | `c3po harness apply --session <id> <diff>` | Apply a diff that a task this Session requested left in its scratch, in that task's worktree only, while no Session holds the repo's writer lease; nothing is committed |
@@ -130,6 +133,7 @@ An agent names only a verb, a number, and which repository:
 |---|---|
 | `gh run list [--limit N]`, `gh pr list [--limit N]`, `gh pr status` | the same, in the Session's worktree |
 | `gh run list -R <owner/name> [--workflow <name>] [--branch <name>] [--commit <sha>]`, `gh pr list -R <owner/name>` | the same with `--repo <slug>`, the filters after it |
+| `gh api <endpoint> [-X GET]` | `gh api --method GET <endpoint>`; the endpoint may hold `?`, `&`, and `=` |
 | `gh pr view [<n>]` | `gh pr view [<n>] --json` with the broker's fixed fields: number, title, url, state, draft, base, head, head oid, merge state, merge commit, and the check rollup |
 | `gh run view <id>` | `gh run view <id> --json` with id, status, conclusion, head sha, branch, event, workflow, and url |
 | `gh pr checks [<n>]`, `gh pr diff [<n>]` | the same |
@@ -235,6 +239,7 @@ c3po idealake add|list|search|contains|show|remove|topics
 c3po looptab [args...]
 c3po notify [--urgency low|normal|critical] heading "<title>" body "<message>"
 c3po pass <vault> <item> [args...]
+c3po pass map
 c3po slack [args...]
 c3po tunnel add|remove|list|start|stop|status|logs|run
 c3po usage [prefix]

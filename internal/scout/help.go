@@ -28,6 +28,7 @@ Usage:
   c3po slack [args...]
   c3po tunnel add|remove|list|start|stop|status|logs|run
   c3po claude|codex|grok [args...]
+  c3po fork <session> <position>
   c3po version [bump patch|minor|major | check [--root <dir>]]
   c3po usage [prefix]
   c3po help [-f <category> [feature]]
@@ -60,6 +61,7 @@ agents:
   claude    Claude Code inside the harness sandbox
   codex     Codex inside the harness sandbox
   grok      Grok Build inside the harness sandbox
+  fork      a peer's agent forked into this pane
 `
 
 func writeHelp(w io.Writer) {
