@@ -104,8 +104,9 @@ These are what an agent runs. Each is a request to the broker.
 | `c3po pass map` | Print which credential name reaches which org and repo, from `~/.config/c3po/github.toml`; no secret |
 | `c3po harness merge <child-session>` | Merge a closed child and run the checks; a failed check reverses the merge |
 | `c3po harness commit [-m <message>]` | Commit the Session's worktree on its branch, hooks off |
-| `c3po harness apply --session <id> <diff>` | Apply a diff that a task this Session requested left in its scratch, in that task's worktree only, while no Session holds the repo's writer lease; nothing is committed |
+| `c3po harness apply --session <id> <diff>` | Apply a diff from a requested task's scratch or from this Session's scratch, in that task's worktree only, while no Session holds the repo's writer lease; nothing is committed |
 | `c3po harness land --session <id>` | Fast-forward the `[[task]]` checkout to a task branch this Session requested; when the checkout is dirty, detached, or diverged, fast-forward the branch the task was cut from with `--base` instead, leave the checkout's HEAD alone, and fast-forward push that branch to its upstream |
+| `c3po harness install [--session <id>]` | Install the `[[task]]` checkout of this Session or of a writable task it requested, after land, when that checkout is clean and `HEAD` is `origin/main`; the broker runs `install.sh` outside the sandbox |
 | `c3po harness fetch`, `rebase`, `push` | Publish the Session's branch; push is fast-forward only |
 | `c3po harness lease <kind> <name>`, `release` | Take or give back a port range, database, tunnel, or job |
 | `gh` | Read runs and pull requests as the broker's fixed JSON, wait on a run, open a pull request for the Session's branch, and merge a pull request by the operator's promotion rules; the broker composes every flag, and everything else is refused |

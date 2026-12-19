@@ -109,7 +109,7 @@ func tesseractBinary(path string) (string, error) {
 	for _, dir := range filepath.SplitList(path) {
 		candidate := filepath.Join(dir, "tesseract")
 		info, err := os.Stat(candidate)
-		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 || isDispatcher(candidate) || isShim(candidate) || isAccountWrapper(candidate) {
+		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 || isDispatcher(candidate) || isShim(candidate) || isAccountWrapper(candidate) || isMise(candidate) {
 			continue
 		}
 		if tesseractApp(candidate) {

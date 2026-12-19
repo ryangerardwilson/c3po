@@ -99,6 +99,8 @@ func (b *Broker) handler(s *Session) brokerwire.Handler {
 			return b.commit(s, req, stdout, stderr)
 		case "land":
 			return b.land(s, req, stdout, stderr)
+		case "install":
+			return b.install(s, req, stdout, stderr)
 		case "taskapply":
 			return b.taskApply(s, req, stdout, stderr)
 		case "fetch", "rebase", "push":

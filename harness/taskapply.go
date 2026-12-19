@@ -34,8 +34,9 @@ func parseTaskApply(args []string) (string, string, error) {
 // write that worktree. It is for a task whose agent wrote its patch and is
 // gone. It refuses, writing nothing, a task s did not request, a read-only
 // task, a repo whose writer Lease a Session holds, a diff that is not a
-// regular file in the task's scratch, and a diff naming a path outside the
-// task's worktree or in its .git. It holds the writer Lease only for the
+// regular file in the task's scratch or the requester's scratch, and a
+// diff naming a path outside the task's worktree or in its .git. It holds
+// the writer Lease only for the
 // apply, and does not commit, push, land, or open a Session. The apply is
 // an edit Step on the task and on s, whose lever is reversible: the broker
 // wrote the task's worktree and did not judge the content.
@@ -61,7 +62,7 @@ func (b *Broker) taskApply(s *Session, req brokerwire.Request, stdout, stderr io
 		steps.refuse(stderr, id+" "+diff, "apply", err.Error())
 		return 1
 	}
-	diff, why = taskDiff(req.Dir, diff, task.Scratch)
+	diff, why = taskDiff(req.Dir, diff, task.Scratch, s.Scratch)
 	if why != "" {
 		steps.refuse(stderr, diff, "scratch", why)
 		return 1
@@ -116,21 +117,22 @@ func applyTarget(id string) (applyTask, error) {
 }
 
 // taskDiff is diff, resolved from dir when relative, when it is a regular
-// file inside scratch with symlinks resolved, or why it is refused.
-func taskDiff(dir, diff, scratch string) (string, string) {
+// file inside the task's scratch or the requester's scratch, or why it is
+// refused.
+func taskDiff(dir, diff, taskScratch, callerScratch string) (string, string) {
 	if !filepath.IsAbs(diff) {
 		diff = filepath.Join(dir, diff)
 	}
 	diff = filepath.Clean(diff)
-	if !within(scratch, diff) {
-		return diff, fmt.Sprintf("%s is not inside the task's scratch %s; the broker applies only a diff the task left there", diff, scratch)
+	if !within(taskScratch, diff) && !within(callerScratch, diff) {
+		return diff, fmt.Sprintf("%s is not inside the task's scratch %s or the requester's scratch %s; the broker applies only a diff left there", diff, taskScratch, callerScratch)
 	}
 	info, err := os.Lstat(diff)
 	if err != nil {
 		return diff, err.Error()
 	}
 	if !info.Mode().IsRegular() {
-		return diff, fmt.Sprintf("%s is not a regular file in the task's scratch %s", diff, scratch)
+		return diff, fmt.Sprintf("%s is not a regular file in the task's scratch or the requester's scratch", diff)
 	}
 	return diff, ""
 }

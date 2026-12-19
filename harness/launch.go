@@ -322,8 +322,8 @@ func runForeground(cmd *exec.Cmd, stderr io.Writer) int {
 const shimMarker = "# c3po shim"
 
 // agentBinary is the agent's program: an absolute path as given, or the
-// first match on path that is not a c3po shim, an account wrapper, or in
-// Omarchy's account dispatcher directory.
+// first match on path that is not a c3po shim, an account wrapper, a mise
+// shim, a mise wrapper, or in Omarchy's account dispatcher directory.
 func agentBinary(name, path string) (string, error) {
 	if filepath.IsAbs(name) {
 		return name, nil
@@ -331,12 +331,32 @@ func agentBinary(name, path string) (string, error) {
 	for _, dir := range filepath.SplitList(path) {
 		candidate := filepath.Join(dir, name)
 		info, err := os.Stat(candidate)
-		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 || isDispatcher(candidate) || isShim(candidate) || isAccountWrapper(candidate) {
+		if err != nil || info.IsDir() || info.Mode()&0o111 == 0 || isDispatcher(candidate) || isShim(candidate) || isAccountWrapper(candidate) || isMise(candidate) {
 			continue
 		}
 		return candidate, nil
 	}
 	return "", errors.New(name + " is not on PATH outside the c3po shims")
+}
+
+// isMise reports whether path is a mise shim or a wrapper that starts
+// mise. mise writes ~/.config/mise, which a Session cannot write.
+func isMise(path string) bool {
+	if strings.Contains(filepath.ToSlash(path), "/mise/shims/") {
+		return true
+	}
+	if resolved, err := filepath.EvalSymlinks(path); err == nil && filepath.Base(resolved) == "mise" {
+		return true
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(f, head)
+	text := string(head[:n])
+	return strings.Contains(text, "mise use") || strings.Contains(text, "mise x") || strings.Contains(text, "exec mise")
 }
 
 func isShim(path string) bool {

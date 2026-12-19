@@ -164,13 +164,15 @@ func TestAnApplyIsRefusedOutsideItsShape(t *testing.T) {
 	assertRefused(t, a.task, "edit", "apply")
 }
 
-// A diff the broker applies is a regular file in the task's scratch: one
-// in the requester's scratch, a symlink to it from the task's scratch, and
-// a directory are refused, and nothing changes.
+// A diff the broker applies is a regular file in the task's scratch or the
+// requester's scratch: a path in neither, a symlink, and a directory are
+// refused, and nothing changes.
 func TestADiffOutsideTheTaskScratchIsRefused(t *testing.T) {
 	a := newApplyWorld(t)
 	own := filepath.Join(a.requester.Scratch, "apply.diff")
 	writeFile(t, own, fDiff)
+	outside := filepath.Join(t.TempDir(), "apply.diff")
+	writeFile(t, outside, fDiff)
 	link := filepath.Join(a.task.Scratch, "link.diff")
 	if err := os.Symlink(own, link); err != nil {
 		t.Fatal(err)
@@ -179,7 +181,7 @@ func TestADiffOutsideTheTaskScratchIsRefused(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, diff := range []string{own, link, dir, "apply.diff"} {
+	for _, diff := range []string{outside, link, dir, "apply.diff"} {
 		out, errb, code := a.apply(a.requester, "--session", a.task.ID, diff)
 		if code != 1 || !strings.Contains(errb, "scratch") {
 			t.Fatalf("apply of %s %d: %s %s", diff, code, out, errb)
@@ -189,6 +191,21 @@ func TestADiffOutsideTheTaskScratchIsRefused(t *testing.T) {
 	}
 	if a.writer() != "" {
 		t.Fatal("a refused apply left the writer Lease held")
+	}
+}
+
+// The requester can repair a finished task from a diff in its own scratch,
+// which it can write when the task's scratch is gone or unwritable.
+func TestARequesterAppliesADiffFromItsOwnScratch(t *testing.T) {
+	a := newApplyWorld(t)
+	own := filepath.Join(a.requester.Scratch, "apply.diff")
+	writeFile(t, own, fDiff)
+	out, errb, code := a.apply(a.requester, "--session", a.task.ID, own)
+	if code != 0 || !strings.Contains(out, "applied "+own+" in "+a.task.Worktree) {
+		t.Fatalf("apply %d: %s %s", code, out, errb)
+	}
+	if readFile(t, filepath.Join(a.task.Worktree, "f.txt")) != "F\n" {
+		t.Fatal("the requester's diff did not land in the task's worktree")
 	}
 }
 
