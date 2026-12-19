@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	"golang.org/x/term"
 )
 
 const successPage = "The authentication flow has completed. You may close this window."
@@ -56,6 +58,9 @@ type grant struct {
 // runFlow runs the installed-app flow on a loopback port and returns
 // the new token, like google-auth-oauthlib run_local_server(port=0).
 func (o Options) runFlow(cfg clientConfig, scopes []string) (*Token, error) {
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return nil, errors.New("Gmail needs a terminal to authorize this account")
+	}
 	ln, err := net.Listen("tcp", "localhost:0")
 	if err != nil {
 		return nil, err

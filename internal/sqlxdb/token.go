@@ -24,7 +24,14 @@ func ReadToken(app, path string) ([]byte, error) {
 		return nil, err
 	}
 	if len(rows) == 0 {
-		return nil, os.ErrNotExist
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return nil, os.ErrNotExist
+		}
+		if err := WriteToken(app, path, raw); err != nil {
+			return nil, err
+		}
+		return raw, nil
 	}
 	return []byte(rows[0].Document), nil
 }
