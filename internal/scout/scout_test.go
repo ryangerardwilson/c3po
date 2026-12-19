@@ -10,9 +10,9 @@ import (
 	"github.com/ryangerardwilson/c3po/internal/version"
 )
 
-var portedScouts = []string{"clippy", "deport", "dirt", "gcal", "gdrive", "gmail", "idealake", "looptab", "mess", "notify", "pass", "slack", "tunnel"}
+var portedScouts = []string{"clippy", "deport", "dirt", "gcal", "gmail", "idealake", "looptab", "mess", "notify", "pass", "slack", "tunnel"}
 
-var retiredScouts = []string{"complexity", "hide", "visualize", "vibetree", "iha", "cx", "sluser", "gates"}
+var retiredScouts = []string{"complexity", "hide", "visualize", "vibetree", "iha", "cx", "sluser", "gates", "gdrive"}
 
 func TestScoutListsTools(t *testing.T) {
 	out, code := call("c3po")

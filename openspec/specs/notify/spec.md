@@ -68,7 +68,7 @@ An empty or blank heading SHALL be refused. An empty or blank positional title S
 - **THEN** the process SHALL exit 2
 
 ### Requirement: Notify help, version, and plugin
-`c3po notify help`, `c3po notify --help`, and `c3po notify -h` SHALL print help that names `c3po notify heading` and SHALL exit 0 without sending a toast. `c3po notify version` SHALL print `c3po <version>` and SHALL exit 0. There SHALL be no notify screen. The overlay plugin source SHALL be `notify/plugin/` with id `ryan.notify`. `install.sh` SHALL copy `manifest.json` and `Overlay.qml` to `${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/ryan.notify/`. `install.sh` SHALL remove `~/.local/bin/notify` when it is a regular file or a symlink, and SHALL NOT install a `notify` link. The gmail and gdrive timer units SHALL toast through `c3po notify heading '<title>' body '<message>'` from the same c3po binary, with `--urgency critical` for the failure toast, and SHALL NOT define a shell `notify` function or call `notify-send`.
+`c3po notify help`, `c3po notify --help`, and `c3po notify -h` SHALL print help that names `c3po notify heading` and SHALL exit 0 without sending a toast. `c3po notify version` SHALL print `c3po <version>` and SHALL exit 0. There SHALL be no notify screen. The overlay plugin source SHALL be `notify/plugin/` with id `ryan.notify`. `install.sh` SHALL copy `manifest.json` and `Overlay.qml` to `${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/ryan.notify/`. `install.sh` SHALL remove `~/.local/bin/notify` when it is a regular file or a symlink, and SHALL NOT install a `notify` link. The gmail timer unit SHALL toast through `c3po notify heading '<title>' body '<message>'` from the same c3po binary, with `--urgency critical` for the failure toast, and SHALL NOT define a shell `notify` function or call `notify-send`.
 
 #### Scenario: Help
 - **WHEN** the operator runs `c3po notify help`
@@ -87,7 +87,7 @@ An empty or blank heading SHALL be refused. An empty or blank positional title S
 - **AND** `~/.config/omarchy/plugins/ryan.notify/manifest.json` SHALL have id `ryan.notify`
 
 #### Scenario: The gdrive timer calls c3po notify
-- **WHEN** the gdrive timer unit is written
-- **THEN** its script SHALL contain `notify --urgency critical heading 'gdrive' body 'Hourly backup failed'` after the c3po binary
-- **AND** it SHALL NOT contain `notify-send`
+- **WHEN** c3po is installed
+- **THEN** no gdrive timer unit SHALL be written
+- **AND** the gmail timer SHALL still toast through `c3po notify`
 

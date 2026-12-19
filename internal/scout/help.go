@@ -16,7 +16,6 @@ Usage:
   c3po deport list|<port>
   c3po dirt [<path>]
   c3po gcal [args...]
-  c3po gdrive [args...]
   c3po gmail [args...]
   c3po harness shims|spawn|merge|lease|release|gaps [args...]
   c3po idealake [args...]
@@ -45,7 +44,6 @@ const appText = `apps:
   deport    free a safe external port
   dirt      every dirty git repository under home or one path
   gcal      Google Calendar across presets
-  gdrive    local-first Google Drive sync
   gmail     Gmail send, list, spam clean, and the hourly timer
   harness   the agent broker: shims, child sessions, merges, and leases
   idealake  ideas by topic, ranked by meaning

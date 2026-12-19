@@ -234,7 +234,6 @@ c3po clippy [text...]
 c3po deport list|<port>
 c3po dirt [<path>]
 c3po gcal [args...]
-c3po gdrive [args...]
 c3po gmail [args...]
 c3po idealake add|list|search|contains|show|remove|topics
 c3po looptab [args...]

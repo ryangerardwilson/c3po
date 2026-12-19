@@ -5,12 +5,12 @@
 c3po runs one app from the first argument. There is no tui command. Screens open through r2d2.
 ## Requirements
 ### Requirement: The first argument selects an app
-`c3po ast` SHALL run the ast tool with the remaining arguments. `c3po clippy`, `c3po deport`, `c3po dirt`, `c3po gcal`, `c3po gdrive`, `c3po gmail`, `c3po idealake`, `c3po looptab`, `c3po mess`, `c3po notify`, `c3po pass`, `c3po slack`, and `c3po tunnel` SHALL run those tools with the remaining arguments. There is no `c3po tui` command. `c3po tui` SHALL exit 2. `c3po` SHALL NOT open a terminal screen. Agents use the c3po commands and do not open a screen. `r2d2` is the terminal program, and running it opens the screen menu. The screens in this module SHALL be `cyclotree`, `l`, `o`, `tunnel`, `gdrive`, `pass`, `deport`, and `xl`, and `r2d2 <screen>` SHALL open them, including `r2d2 <screen> --resume <id>`. `r2d2 looptab` SHALL be an r2d2 screen that calls the exported looptab functions, and the c3po screen package SHALL NOT open it. `c3po looptab` SHALL NOT open vim or any other terminal screen. `c3po` with no tool SHALL list `ast`, `clippy`, `deport`, `dirt`, `gcal`, `gdrive`, `gmail`, `idealake`, `looptab`, `mess`, `notify`, `pass`, `slack`, and `tunnel`, and SHALL exit 0. It SHALL NOT list `tui`. An unknown command SHALL exit 2 and SHALL list the apps. The names `complexity`, `hide`, `visualize`, `vibetree`, `scout`, `cyclotree`, `l`, `o`, `xl`, `nlp`, `tui`, and `gates` SHALL be unknown commands. `c3po tunnel open` SHALL exit 2. `c3po tui <screen>` and `c3po tui <screen> --resume <id>` SHALL exit 2.
+`c3po ast` SHALL run the ast tool with the remaining arguments. `c3po clippy`, `c3po deport`, `c3po dirt`, `c3po gcal`, `c3po gmail`, `c3po idealake`, `c3po looptab`, `c3po mess`, `c3po notify`, `c3po pass`, `c3po slack`, and `c3po tunnel` SHALL run those tools with the remaining arguments. There is no `c3po tui` command. `c3po tui` SHALL exit 2. `c3po` SHALL NOT open a terminal screen. Agents use the c3po commands and do not open a screen. `r2d2` is the terminal program, and running it opens the screen menu. The screens in this module SHALL be `cyclotree`, `l`, `o`, `tunnel`, `pass`, `deport`, and `xl`, and `r2d2 <screen>` SHALL open them, including `r2d2 <screen> --resume <id>`. `r2d2 looptab` SHALL be an r2d2 screen that calls the exported looptab functions, and the c3po screen package SHALL NOT open it. `c3po looptab` SHALL NOT open vim or any other terminal screen. `c3po` with no tool SHALL list `ast`, `clippy`, `deport`, `dirt`, `gcal`, `gmail`, `idealake`, `looptab`, `mess`, `notify`, `pass`, `slack`, and `tunnel`, and SHALL exit 0. It SHALL NOT list `tui`. An unknown command SHALL exit 2 and SHALL list the apps. The names `complexity`, `hide`, `visualize`, `vibetree`, `scout`, `cyclotree`, `l`, `o`, `xl`, `nlp`, `tui`, `gates`, and `gdrive` SHALL be unknown commands. `c3po tunnel open` SHALL exit 2. `c3po tui <screen>` and `c3po tui <screen> --resume <id>` SHALL exit 2.
 
 #### Scenario: c3po lists the apps
 - **WHEN** the operator runs `c3po`
 - **THEN** the command SHALL exit 0
-- **AND** the text SHALL list `ast`, `clippy`, `deport`, `dirt`, `gcal`, `gdrive`, `gmail`, `idealake`, `looptab`, `mess`, `notify`, `pass`, `slack`, and `tunnel`
+- **AND** the text SHALL list `ast`, `clippy`, `deport`, `dirt`, `gcal`, `gmail`, `idealake`, `looptab`, `mess`, `notify`, `pass`, `slack`, and `tunnel`
 - **AND** the text SHALL NOT list `tui`
 - **AND** the text SHALL NOT list `gates`
 - **AND** the text SHALL NOT list `complexity`, `hide`, or `vibetree`
@@ -107,13 +107,13 @@ Invoking the binary as `rgw-ast` SHALL run ast. The arguments after the program 
 - **AND** the text SHALL name the patch command
 
 ### Requirement: One help command
-`c3po help` SHALL exit 0, SHALL show `c3po help -f`, and SHALL list `ast`, `clippy`, `deport`, `dirt`, `gcal`, `gdrive`, `gmail`, `idealake`, `looptab`, `mess`, `notify`, `pass`, `slack`, and `tunnel`. It SHALL NOT list `tui`. `c3po help -f <category>` SHALL explain that category. `c3po help -f ast <feature>` SHALL explain that ast command. `c3po help -f <app>` SHALL print the same text as `c3po <app> help`. An unknown category SHALL exit 2. An unknown ast feature SHALL exit 2. A feature after an app other than ast SHALL exit 2. `c3po help -f tui`, `c3po help -f tui cyclotree`, `c3po help -f vibetree`, `c3po help -f cyclotree`, `c3po help -f l`, `c3po help -f o`, and `c3po help -f nlp` SHALL exit 2.
+`c3po help` SHALL exit 0, SHALL show `c3po help -f`, and SHALL list `ast`, `clippy`, `deport`, `dirt`, `gcal`, `gmail`, `idealake`, `looptab`, `mess`, `notify`, `pass`, `slack`, and `tunnel`. It SHALL NOT list `tui`. `c3po help -f <category>` SHALL explain that category. `c3po help -f ast <feature>` SHALL explain that ast command. `c3po help -f <app>` SHALL print the same text as `c3po <app> help`. An unknown category SHALL exit 2. An unknown ast feature SHALL exit 2. A feature after an app other than ast SHALL exit 2. `c3po help -f tui`, `c3po help -f tui cyclotree`, `c3po help -f vibetree`, `c3po help -f cyclotree`, `c3po help -f l`, `c3po help -f o`, and `c3po help -f nlp` SHALL exit 2.
 
 #### Scenario: Help shows the single form
 - **WHEN** the operator runs `c3po help`
 - **THEN** the command SHALL exit 0
 - **AND** the text SHALL show `c3po help -f`
-- **AND** the text SHALL list `ast`, `clippy`, `deport`, `dirt`, `gcal`, `gdrive`, `gmail`, `idealake`, `looptab`, `mess`, `notify`, `pass`, `slack`, and `tunnel`
+- **AND** the text SHALL list `ast`, `clippy`, `deport`, `dirt`, `gcal`, `gmail`, `idealake`, `looptab`, `mess`, `notify`, `pass`, `slack`, and `tunnel`
 - **AND** the text SHALL NOT list `tui` or `gates`
 - **AND** the text SHALL NOT list `vibetree`
 
@@ -151,7 +151,7 @@ Invoking the binary as `rgw-ast` SHALL run ast. The arguments after the program 
 - **AND** a feature after `tunnel` SHALL exit 2
 
 ### Requirement: Config lives under c3po
-Each app's config SHALL be `$XDG_CONFIG_HOME/c3po/<app>` when `XDG_CONFIG_HOME` is set, and `~/.config/c3po/<app>` otherwise. A data directory MAY remain at `$XDG_DATA_HOME/c3po/<app>` or `~/.local/share/c3po/<app>`. Cache SHALL be `$XDG_CACHE_HOME/c3po/<app>` or `~/.cache/c3po/<app>`. Durable records SHALL live in the sqlx database `c3po`: OAuth tokens for gmail, gcal, and gdrive, gdrive sync state, and tunnel routes. Operator-edited config, credential files, signatures, the pass service-account token, generated tunnel credentials, and caches SHALL stay files. The pass token SHALL be the file `service-account-token` in the pass config directory. The directory `~/.config/op` SHALL stay in place. `GMAIL_CLI_CONFIG`, `GDRIVE_CONFIG`, `OP_SERVICE_ACCOUNT_TOKEN`, and `OP_SERVICE_ACCOUNT_TOKEN_FILE` SHALL still override the file they name.
+Each app's config SHALL be `$XDG_CONFIG_HOME/c3po/<app>` when `XDG_CONFIG_HOME` is set, and `~/.config/c3po/<app>` otherwise. A data directory MAY remain at `$XDG_DATA_HOME/c3po/<app>` or `~/.local/share/c3po/<app>`. Cache SHALL be `$XDG_CACHE_HOME/c3po/<app>` or `~/.cache/c3po/<app>`. Durable records SHALL live in the sqlx database `c3po`: OAuth tokens for gmail and gcal, and tunnel routes. Operator-edited config, credential files, signatures, the pass service-account token, generated tunnel credentials, and caches SHALL stay files. The pass token SHALL be the file `service-account-token` in the pass config directory. The directory `~/.config/op` SHALL stay in place. `GMAIL_CLI_CONFIG`, `OP_SERVICE_ACCOUNT_TOKEN`, and `OP_SERVICE_ACCOUNT_TOKEN_FILE` SHALL still override the file they name.
 
 #### Scenario: A legacy directory is adopted
 - **GIVEN** config exists at the legacy path and the c3po path is absent
@@ -160,7 +160,7 @@ Each app's config SHALL be `$XDG_CONFIG_HOME/c3po/<app>` when `XDG_CONFIG_HOME` 
 - **AND** an existing c3po path SHALL be left as it is
 
 #### Scenario: Durable records use one database
-- **WHEN** c3po saves an OAuth token, Drive sync state, or a tunnel route
+- **WHEN** c3po saves an OAuth token or a tunnel route
 - **THEN** the record SHALL be stored in the sqlx database `c3po`
 - **AND** a config file, credential file, signature, or cache SHALL stay a file
 
@@ -264,26 +264,6 @@ A change to the c3po database schema or to stored c3po data SHALL ship as a numb
 #### Scenario: A record keeps its id
 - **WHEN** a record with the same app, kind, and key is written twice
 - **THEN** one row SHALL remain and its id SHALL NOT change
-
-### Requirement: Drive sync state stores no parent path
-Drive sync state SHALL be stored in the table `gdrive_sync_entry`, one row per entry, unique on preset, registration, and relpath. Kind SHALL be `file` or `dir`. An entry SHALL store its `relpath` and SHALL NOT store `parent_relpath`. Loading state SHALL derive each parent from the directory part of `relpath`, and an entry at the top of the folder SHALL have an empty parent. Saving state SHALL make the stored entries of that registration match the saved set in one transaction, and an entry that stays SHALL keep its row. Removing a registration SHALL delete its entries before it removes the registration from the config, and SHALL stop with the error when that delete fails. Registering SHALL clear any entries an earlier registration with the same id left. A path that is not a production record path SHALL stay a JSON file.
-
-#### Scenario: Saved state has no parent path
-- **WHEN** state holding `a/b.txt` is saved and loaded
-- **THEN** no stored column SHALL hold a parent path
-- **AND** the loaded parent of `a/b.txt` SHALL be `a`
-
-#### Scenario: Old state loses its parent path
-- **GIVEN** a stored state record whose entries hold `parent_relpath`
-- **WHEN** the database is opened and migrations 4 and 9 run
-- **THEN** each entry SHALL be a `gdrive_sync_entry` row with no parent path
-- **AND** each loaded parent SHALL be derived from its relpath
-
-#### Scenario: An entry that stays keeps its row
-- **GIVEN** stored state with entries `a`, `a/b`, and `c.txt`
-- **WHEN** state without `c.txt` and with a new size for `a/b` is saved
-- **THEN** `c.txt` SHALL be gone
-- **AND** `a` and `a/b` SHALL keep their row ids
 
 ### Requirement: Dirt is an app
 `c3po dirt` SHALL run dirt with the remaining arguments. `c3po` and `c3po help` SHALL list `dirt` between `deport` and `gcal`. `c3po help -f dirt` SHALL print the same text as `c3po dirt help`. A feature after `dirt` SHALL be an unknown feature and SHALL exit 2. There SHALL be no dirt screen. `c3po tui dirt` SHALL exit 2. The usage feature SHALL be `dirt`; help and version SHALL stay `help` and `version`. The usage record SHALL NOT store the scan path.

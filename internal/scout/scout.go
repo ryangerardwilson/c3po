@@ -11,7 +11,6 @@ import (
 	"github.com/ryangerardwilson/c3po/deport"
 	"github.com/ryangerardwilson/c3po/dirt"
 	"github.com/ryangerardwilson/c3po/gcal"
-	"github.com/ryangerardwilson/c3po/gdrive"
 	"github.com/ryangerardwilson/c3po/gmail"
 	"github.com/ryangerardwilson/c3po/harness"
 	"github.com/ryangerardwilson/c3po/idealake"
@@ -39,7 +38,6 @@ var apps = map[string]runFunc{
 	"dirt":     dirt.Run,
 	"fork":     harness.Fork,
 	"gcal":     gcal.Run,
-	"gdrive":   gdrive.Run,
 	"gmail":    gmail.Run,
 	"harness":  harness.Run,
 	"idealake": idealake.Run,

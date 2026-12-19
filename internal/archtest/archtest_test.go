@@ -37,11 +37,6 @@ var rules = []rule{
 	{pkg: "gmail/internal/mailbox", deps: with("gmail/internal/api", "gmail/internal/oauth")},
 	{pkg: "gcal/internal/desk", deps: with("gcal/internal/calendar", "gcal/internal/oauth"), direct: []string{"os/exec"}},
 	{pkg: "slack/internal/app", deps: with("slack/internal/slackapi", "slack/internal/cachedb", "slack/internal/tty"), direct: []string{"os/exec"}},
-	{
-		pkg:    "gdrive/internal/syncer",
-		deps:   with("gdrive/internal/driveapi", "gdrive/internal/googleapi", "gdrive/internal/auth", "gdrive/internal/localfs"),
-		direct: []string{"os"},
-	},
 	{pkg: "idealake/internal/lake", deps: with("idealake/internal/store", "idealake/internal/xai")},
 	// score and funcparse are shared so that cyclotree and c3po ast do not
 	// import each other to score a file.

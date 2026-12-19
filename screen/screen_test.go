@@ -32,15 +32,6 @@ func TestTunnelHelp(t *testing.T) {
 	}
 }
 
-func TestGDriveHelp(t *testing.T) {
-	out, _, code := run("gdrive", "help")
-	for _, want := range []string{"preset", "browse", "browser", "uploads", "dd deletes"} {
-		if code != 0 || !bytes.Contains(out, []byte(want)) {
-			t.Fatalf("help %d missing %q\n%s", code, want, out)
-		}
-	}
-}
-
 func TestPassHelp(t *testing.T) {
 	out, _, code := run("pass", "help")
 	for _, want := range []string{"vault", "item", "enter copies the selected item", "secret is not printed", "dd deletes the selected item"} {

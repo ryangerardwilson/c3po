@@ -45,8 +45,6 @@ func c3poFeature(args []string) string {
 		return singleFeature("dirt", args[1:])
 	case "gcal":
 		return gcalFeature(args[1:])
-	case "gdrive":
-		return gdriveFeature(args[1:])
 	case "gmail":
 		return gmailFeature(args[1:])
 	case "idealake":
@@ -319,63 +317,6 @@ func gcalFeature(args []string) string {
 	default:
 		return "gcal"
 	}
-}
-
-func gdriveFeature(args []string) string {
-	if len(args) == 0 || (len(args) == 1 && helpWord(args[0])) {
-		return "help"
-	}
-	if len(args) == 1 && (args[0] == "version" || args[0] == "-v" || args[0] == "--version") {
-		return "version"
-	}
-	switch args[0] {
-	case "auth":
-		return "gdrive auth"
-	case "config":
-		return "gdrive config"
-	case "sync":
-		if len(args) >= 2 && args[1] == "run" {
-			return "gdrive sync run"
-		}
-		if len(args) >= 2 && args[1] == "restore" {
-			return "gdrive sync restore"
-		}
-		return "gdrive"
-	case "timer":
-		if len(args) >= 2 {
-			switch args[1] {
-			case "install", "disable", "status":
-				return "gdrive timer " + args[1]
-			}
-		}
-		return "gdrive"
-	}
-	if !digits(args[0]) {
-		return "gdrive"
-	}
-	return gdrivePreset(args[1:])
-}
-
-func gdrivePreset(params []string) string {
-	if len(params) == 0 {
-		return "gdrive"
-	}
-	if params[0] == "register" {
-		return "gdrive register"
-	}
-	if len(params) >= 2 && params[0] == "list" && params[1] == "registrations" {
-		return "gdrive list registrations"
-	}
-	if len(params) >= 2 && params[0] == "remove" && params[1] == "registration" {
-		return "gdrive remove registration"
-	}
-	if len(params) >= 2 && params[0] == "restore" && params[1] == "registrations" {
-		return "gdrive restore registrations"
-	}
-	if len(params) >= 2 && params[0] == "restore" && params[1] == "registration" {
-		return "gdrive restore registration"
-	}
-	return "gdrive"
 }
 
 func slackFeature(args []string) string {
