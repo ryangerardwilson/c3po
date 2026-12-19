@@ -22,7 +22,7 @@ Builds a temp binary first and installs it only when its c3po version check pass
 the checkout is clean, HEAD is on its upstream, and HEAD moved the version.
 Links rgw-ast to the same binary, removes xl, cx, and complexity links that point at it, and removes a managed nlp launcher.
 Removes ~/.local/bin/notify and installs the ryan.notify omarchy-shell plugin.
-Writes the Omarchy account dispatchers for claude, codex, and grok so the bare names run c3po.
+Does not write agent dispatchers; k2so owns those.
 EOF
 }
 
@@ -143,59 +143,8 @@ install_from_source() {
   remove_retired_nlp
   remove_retired_notify
   install_notify_plugin "$source_path"
-  install_agent_dispatchers
-  install_session_path_hook
   "$INSTALL_DIR/$APP" version
   retire_snapshot_timer
-}
-
-# install_agent_dispatchers makes the bare claude, codex, and grok select
-# their Omarchy account and then run c3po claude, codex, or grok, so each
-# starts in a managed session. A machine without Omarchy's account helper
-# keeps its PATH as it is.
-# install_session_path_hook makes an interactive bash source the session
-# path file. bashrc and mise prepend ~/.local/bin after the session PATH
-# is set, which hides the aws shim. BASH_ENV covers scripts bash runs as
-# bash; an interactive bash does not read BASH_ENV, and /bin/sh does not
-# either. The hook runs only when BASH_ENV is that session file.
-install_session_path_hook() {
-  local bashrc="${HOME}/.bashrc"
-  local begin="# c3po-shim:begin"
-  local end="# c3po-shim:end"
-  local block
-  block=$(cat <<'EOF'
-# c3po-shim:begin
-case "${BASH_ENV:-}" in
-  */c3po/harness/sessions/*/bin/path.sh)
-    [ -f "$BASH_ENV" ] && . "$BASH_ENV"
-    ;;
-esac
-# c3po-shim:end
-EOF
-)
-  [[ -f "$bashrc" ]] || touch "$bashrc"
-  if grep -qF "$begin" "$bashrc"; then
-    local tmp
-    tmp=$(mktemp)
-    awk -v begin="$begin" -v end="$end" -v block="$block" '
-      $0 == begin { print block; skip = 1; next }
-      skip && $0 == end { skip = 0; next }
-      !skip { print }
-    ' "$bashrc" >"$tmp"
-    mv "$tmp" "$bashrc"
-    return 0
-  fi
-  printf '\n%s\n' "$block" >>"$bashrc"
-}
-
-# install_agent_dispatchers makes the bare claude, codex, and grok select
-# their Omarchy account and then run c3po claude, codex, or grok, so each
-# starts in a managed session. A machine without Omarchy's account helper
-# keeps its PATH as it is.
-install_agent_dispatchers() {
-  command -v omarchy-agent-account-home >/dev/null 2>&1 || return 0
-  "$INSTALL_DIR/$APP" harness dispatchers ||
-    printf 'Warning: the agent dispatchers were not written; claude, codex, and grok do not go through c3po\n' >&2
 }
 
 # retire_snapshot_timer removes c3po-snapshot.timer. nebula keep backs the

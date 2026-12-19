@@ -12,7 +12,7 @@ import (
 
 var portedScouts = []string{"clippy", "deport", "dirt", "gcal", "gmail", "idealake", "looptab", "mess", "notify", "pass", "slack", "tunnel"}
 
-var retiredScouts = []string{"complexity", "hide", "visualize", "vibetree", "iha", "cx", "sluser", "gates", "gdrive"}
+var retiredScouts = []string{"complexity", "hide", "visualize", "vibetree", "iha", "cx", "sluser", "gates", "gdrive", "harness", "claude", "codex", "grok", "fork"}
 
 func TestScoutListsTools(t *testing.T) {
 	out, code := call("c3po")
