@@ -3,8 +3,7 @@ package harness
 // opLevers names the lever of every operation the broker serves: refused
 // when its guard says no, reversible for a content-bearing change it did
 // not judge, verified when it checked the outcome or only read. An
-// operation missing here fails TestEveryBrokerOperationNamesItsLever,
-// which an intervention's closing checks run.
+// operation missing here fails TestEveryBrokerOperationNamesItsLever.
 var opLevers = map[string]string{
 	"patch":     "reversible: the broker writes the Session's worktree on its branch",
 	"create":    "reversible: the broker writes the Session's worktree on its branch",
@@ -39,6 +38,4 @@ var opLevers = map[string]string{
 	"tasks":     "verified: a read of the tasks this peer sent and their runners' logs",
 	"whoami":    "verified: a read; a peerless Session first takes the peer tesseract names for its pane",
 	"links":     "verified: a read of this peer's standing links that a send would get through",
-	"jfdi":      "verified: the request is stored and shown; only the operator's key releases it",
-	"intervene": "verified: the request is stored and shown; only the operator's key releases it",
 }

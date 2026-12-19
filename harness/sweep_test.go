@@ -13,6 +13,13 @@ import (
 
 const day = int64(24 * 60 * 60)
 
+func sqlxdbQuery(t *testing.T, sql string, dest any) {
+	t.Helper()
+	if err := sqlxdb.Query(sql, dest); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // endAt ends s as if at unix time t.
 func endAt(t *testing.T, s *Session, at int64) {
 	t.Helper()
@@ -85,27 +92,6 @@ func TestTheSweepRemovesEndedSessionsUnusedFor30Days(t *testing.T) {
 	}
 	if out := sweepOnce(t, w.broker); out != "" {
 		t.Fatalf("a second sweep said %q", out)
-	}
-}
-
-// An ended root run's directory goes after 30 days; a running one stays.
-func TestTheSweepRemovesEndedRootRuns(t *testing.T) {
-	w := newWorld(t)
-	peer := openTestPeer(t, "--root")
-	old := now() - 40*day
-	if err := sqlxdb.Exec("INSERT INTO harness_root_run(id, peer_id, agent, mode, version_before, started_at, ended_at) VALUES " +
-		"(1, " + q(peer) + ", 'claude', 'jfdi', '1.5.0', " + itoa(int(old)) + ", " + itoa(int(old)) + "), " +
-		"(2, " + q(peer) + ", 'claude', 'jfdi', '1.5.0', " + itoa(int(old)) + ", NULL)"); err != nil {
-		t.Fatal(err)
-	}
-	runs := filepath.Join(w.broker.Root, "root-runs")
-	for _, id := range []string{"1", "2", "3"} {
-		writeFile(t, filepath.Join(runs, id, "summary"), "done\n")
-		age(t, filepath.Join(runs, id), old)
-	}
-	sweepOnce(t, w.broker)
-	if exists(filepath.Join(runs, "1")) || !exists(filepath.Join(runs, "2")) || !exists(filepath.Join(runs, "3")) {
-		t.Fatal("the sweep did not remove exactly the ended root run")
 	}
 }
 

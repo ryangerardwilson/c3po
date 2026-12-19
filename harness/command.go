@@ -289,13 +289,13 @@ the launcher's broker, from inside a Session, and its setup outside
     agent is idle, never the body; that agent's answer comes back as a
     report. A task's child sends no task and no ask. With no link, a
     recipient with no open Session, or a root recipient the send is
-    refused; root takes no ask and stays behind jfdi, and the refusal
+    refused; root takes no ask, and the refusal
     names what is missing and who fixes it: "session r2d2 is not managed;
     the operator runs tesseract manage session r2d2". A Session with no
     peer asks tesseract which peer owns its pane again before it sends or
     reads its inbox, so a session the operator manages after the agent
     started sends without a restart (inside a Session)
-  c3po harness inbox | read <message-id> | watch <message-id> | watch jfdi <request>
+  c3po harness inbox | read <message-id> | watch <message-id>
     list the messages to this Session's peer, or print one and mark it
     read (inside the peer's own Session)
   c3po harness reply <ask-id> [--body <text>]
@@ -318,43 +318,6 @@ the launcher's broker, from inside a Session, and its setup outside
     task, ask"). Only what a send from here would get through now: no ids,
     no recipient without an open Session, and no task or ask link in a
     task's Session (inside a Session)
-  c3po harness jfdi <what needs doing> [--context <text>]
-    file a jfdi request with the broker when the operator says jfdi; the
-    pane shows it pending and nothing runs until the operator releases it
-    (inside a Session). Root cannot be messaged and takes no question or
-    ask: when the operator wants root to do something, they say jfdi and
-    the agent files it here
-  c3po harness intervene [--step <id>] <what the harness should allow> [--context <text>]
-    file an intervention request when the harness blocks the work; the
-    broker attaches this Session's latest refused Step, or the one named,
-    and the pane shows it pending. A released intervention runs a root
-    agent in intervention mode to change the harness (inside a Session)
-  c3po harness root pending [--peer <id>] [--json] | root release <request> | root decline <request>
-  c3po harness root runs [--json] | root unexplained [--json] | root explain <run> <text>
-  c3po harness root start [<agent>] | root run <run>
-  c3po harness root resolve <request> --repo <harness repo> --commit <sha> --change <name> [--guard <name>]...
-  c3po harness root usage [--json]
-    the operator, outside every Session, and tesseract's release key: a
-    release asks tesseract for a free pane of the root session, records the
-    run, and starts c3po harness root run there. A jfdi run is unconfined;
-    the harness records who asked, what for, when released and ended, the
-    harness version before and after, which watched repositories ([root]
-    repos, [[task]] repos, open worktrees) changed, and the files it wrote
-    in open Sessions, which reconcile does not call bypasses. A jfdi run
-    stays unexplained until root explain notes the harness change that
-    would have made it unnecessary. root start runs one in a root pane with
-    no request. An interventionist run is confined in a wide sandbox: the
-    [root] repos (default ~/OpenSource/c3po, tesseract, nebula), the harness
-    config directory, the agent's state, and the run's scratch are
-    writable; secrets and escape sockets stay hidden. root resolve closes a
-    released intervention only when the OpenSpec change exists at the
-    commit, the c3po on PATH was built from that commit (the operator
-    installs it; the root agent does not), and every [root] checks command
-    (default the escape and lever tests, then go test ./...) passes in a
-    clean checkout of it; each --guard records the intervention, and the
-    requesting pane is told to restart. root usage shows root shrinking:
-    interventionist and jfdi runs per ISO week, the unexplained jfdi runs,
-    and interventions per guard, a guard cited twice marked a repeat
   c3po fork <session> <position>
     the operator, from a shell pane outside every Session, starts in this
     pane the agent of that peer's open Session, going on with its
@@ -404,10 +367,6 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return linkCommand(args[1:], stdout, stderr)
 	case "__assignment":
 		return assignmentCommand(args[1:], stderr)
-	case "jfdi", "intervene":
-		return requestCommand(args[0], args[1:], stdout, stderr)
-	case "root":
-		return rootCommand(args[1:], os.Stdin, stdout, stderr)
 	case "commit":
 		if brokerwire.Socket() != "" {
 			return toBroker(args[0], args[1:], stdout, stderr)

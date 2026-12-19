@@ -83,13 +83,13 @@ c3po fork <session> <position>
 - In a managed work session, the agent runs confined in its own Session, as the pane's peer.
 - In a tmux session that is not managed, c3po first runs `tesseract manage session <name>` for it. A name tesseract refuses stops the start, and nothing is renamed.
 - Outside tmux, from a terminal or a pipe, the agent runs confined in that process, in a Session with no peer. No tmux session is made, so Super+T gains no tile and the agent ends when the terminal closes. `c3po harness whoami` says it has no peer.
-- In the `root` session, the agent is the operator's own. It is not confined: it has your files, network, clipboard, credentials, and Wayland, and the harness guarantees nothing about what it does. c3po still records it as a Session on the pane's root peer, and `c3po harness whoami` and `inbox` work. It is not a jfdi request and waits for no release. An agent it starts in that pane is root again.
+- In the `root` session, the agent is the operator's own. It is not confined: it has your files, network, clipboard, credentials, and Wayland, and the harness guarantees nothing about what it does. c3po still records it as a Session on the pane's root peer, and `c3po harness whoami` and `inbox` work. An agent it starts in that pane is root again.
 
 Inside a confined Session, the same names open a child Session; `--help`, `version`, and `grok export` open none.
 
 Arguments go to the agent unchanged, but a confined Claude never runs in `bypassPermissions`: it is uid 0 there, and the harness is the gate. c3po drops `--dangerously-skip-permissions` and `--permission-mode bypassPermissions`, and when no other `--permission-mode` is left it adds `default`, or `dontAsk` for a `-p` run, so a `defaultMode` of `bypassPermissions` in `~/.claude/settings.json` applies only to Claude outside the harness and in `root`. `c3po grok --resume` reopens that Grok session's worktree. When the agent exits, c3po runs the configured checks, reports bypasses, and closes the Session. The agent's work stays on the branch `c3po/<session-id>` for you to merge.
 
-When an agent starts, c3po removes what ended and went unused for 30 days under `~/.local/state/c3po/harness`: an ended Session's scratch and build directories, its worktree through `git worktree remove` (never forced, so a worktree with uncommitted work stays) and then its directory, ended root runs, and finished task logs. Open Sessions and their directories are never touched, and the branch stays.
+When an agent starts, c3po removes what ended and went unused for 30 days under `~/.local/state/c3po/harness`: an ended Session's scratch and build directories, its worktree through `git worktree remove` (never forced, so a worktree with uncommitted work stays) and then its directory, and finished task logs. Open Sessions and their directories are never touched, and the branch stays.
 
 ### Inside a Session
 
@@ -196,35 +196,21 @@ A Session that started in a pane no managed session held has no peer. When it se
 
 A refused send names what is missing and who fixes it, for example `session r2d2 is not managed; the operator runs tesseract manage session r2d2`, or `no link lets r2d2 2 send r2d2 1 a report; the operator runs tesseract grant link r2d2 2 r2d2 1 report`. The refusal is still a refused `message` Step.
 
-Every harnessed agent is told at start that its own agent-messaging tool reaches only its own subagents. It is told that other agents are peers, reached with `c3po harness send <session> <position> report|task|ask`. It is told that a task is not answered by the pane it names, and that an ask is how it gets that pane's own answer, given with `c3po harness reply`. It is told that root cannot be messaged and that an ask to root is refused. Finally, it is told that `c3po harness jfdi` is for when the operator says jfdi and `c3po harness intervene` is for when the harness refuses it. Claude gets it with `--append-system-prompt`, Codex as `developer_instructions`, and Grok with `--rules`. `prompt_args` under `[agents.<name>]` replaces those flags, and an agent whose `binary` is another program gets the prompt only through `prompt_args`.
+Every harnessed agent is told at start that its own agent-messaging tool reaches only its own subagents. It is told that other agents are peers, reached with `c3po harness send <session> <position> report|task|ask`. It is told that a task is not answered by the pane it names, and that an ask is how it gets that pane's own answer, given with `c3po harness reply`. It is told that root cannot be messaged and that an ask to root is refused. Claude gets it with `--append-system-prompt`, Codex as `developer_instructions`, and Grok with `--rules`. `prompt_args` under `[agents.<name>]` replaces those flags, and an agent whose `binary` is another program gets the prompt only through `prompt_args`.
 
 The body is stdin, or `--body`, and at most 32768 bytes. A report waits in the recipient's inbox. The pane shows one line when its agent is idle, and the agent reads the report with `c3po harness read`.
 
 A task does not enter the recipient's conversation, and the agent in that pane never answers it. The broker opens a child Session under the recipient, branched from that peer's worktree, and runs the recipient's agent there headless. A Grok child's worktree is trusted before it starts. The child may send reports and may not send tasks or asks. When the child closes, the sender gets a reply report with the checks and the child's summary. The recipient merges that branch with `c3po harness merge` when it wants the work. A child that exits without the broker doing anything for it, non-zero or with no summary, sends a report that starts `task <id> failed:` instead. A runner that cannot start does the same. `c3po harness tasks` lists the tasks this peer sent and where each one is: waiting for its runner, running, finished, or failed. `c3po harness tasks <id>` adds the runner's output so far. The broker waits for each runner in the background, so none is left a zombie and no send waits for a child.
 
-An ask is how an agent gets the answer of the agent in the named pane. It waits in the recipient's inbox, and tesseract types one line into that pane once its agent is idle: `ask 4 from abc 3: read it with c3po harness read 4 and answer with c3po harness reply 4`. The line never holds the body. tesseract types only into a pane that runs an agent, and waits while the pane is in copy mode. When tesseract cannot type the line, it goes on the pane's border instead. The asked agent answers once with `c3po harness reply 4 --body <answer>`, or the answer on stdin, from its own Session. The answer comes back to the asker's inbox as a report, with no link needed back. The asker then runs `c3po harness watch 4`, which waits for that report, prints it, and is how the asker tells the operator the answer before the turn ends. After `c3po harness jfdi`, the same agent runs `c3po harness watch jfdi <id>` and tells the operator what the root agent did. The watch returns once the root agent has written its one-line summary, which can be long before its pane closes, or once the run has ended or the request was declined or abandoned. The run's end, the request's resolution, and the repos it changed are still recorded when the root agent's process exits. While the request is only released and there is no summary, the agent says the root agent is still in its pane and keeps watching. It stops the watch when the operator says the job is finished or to stop, and it does not watch a request again after reporting it. An ask to a root pane is refused.
+An ask is how an agent gets the answer of the agent in the named pane. It waits in the recipient's inbox, and tesseract types one line into that pane once its agent is idle: `ask 4 from abc 3: read it with c3po harness read 4 and answer with c3po harness reply 4`. The line never holds the body. tesseract types only into a pane that runs an agent, and waits while the pane is in copy mode. When tesseract cannot type the line, it goes on the pane's border instead. The asked agent answers once with `c3po harness reply 4 --body <answer>`, or the answer on stdin, from its own Session. The answer comes back to the asker's inbox as a report, with no link needed back. The asker then runs `c3po harness watch 4`, which waits for that report, prints it, and is how the asker tells the operator the answer before the turn ends. An ask to a root pane is refused.
 
 ### Root
 
 `tesseract ensure root` makes a permanent session named `root`. Tesseract restores it, and it cannot be renamed or closed. Its panes are root agents.
 
-A harnessed agent does not talk to root, and it cannot ask root a question: an ask is answered by a peer's own confined agent, and an ask to root is refused. When the operator wants root to do something, they say jfdi and the agent files the request with `c3po harness jfdi`. The pane shows that request, and the operator releases or declines it with one tmux key, prefix `g` or prefix `G`, outside every sandbox.
-
-```sh
-c3po harness intervene [--step <id>] <what the harness should allow>
-c3po harness jfdi <what needs doing>
-c3po harness root release <request>
-c3po harness root decline <request>
-c3po harness root resolve <request> --repo <checkout> --commit <sha> --change <name>
-c3po harness root explain <run> <text>
-c3po harness root usage
-```
+A harnessed agent does not talk to root, and it cannot ask root a question: an ask is answered by a peer's own confined agent, and an ask to root is refused. The operator starts a root agent by typing `claude`, `codex`, or `grok` in a root pane.
 
 A root agent is told what root is, that other root peers may be running in the root session, and that nothing reaches it with `c3po harness send`.
-
-An intervention runs a root agent in a wide sandbox: the harness repositories and the harness config are writable, and the rest is read-only. `root resolve` closes it only when an OpenSpec change exists at the reviewed commit, the installed c3po was built from that commit, and the harness checks pass. The operator installs that binary. The root agent does not. The blocked Session keeps the harness it started with until the operator restarts it.
-
-jfdi is unconfined. The harness records who asked, what for, when the run started and ended, and which repositories changed. It does not claim the work was verified. The run stays unexplained until `root explain` names the harness change that would have made it unnecessary. `root usage` counts interventionist runs and jfdi runs by week.
 
 ### Tools
 

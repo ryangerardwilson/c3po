@@ -19,12 +19,6 @@ type fakeDesk struct {
 	panes     map[string]string
 	addresses map[string]string
 	notices   []string
-	// marks is each peer's pending request mark; rootPeer is the root
-	// pane FreeRootPane hands out; started and ended record root runs.
-	marks    map[string]string
-	rootPeer string
-	started  [][]string
-	ended    []string
 	// asks are the lines typed into a peer's conversation, kept like
 	// notices; askErr makes Ask fail.
 	asks   []string
@@ -59,39 +53,6 @@ func (d *fakeDesk) asksFor(peer string) []string {
 		}
 	}
 	return out
-}
-
-func (d *fakeDesk) MarkRequest(peer, line string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.marks == nil {
-		d.marks = map[string]string{}
-	}
-	d.marks[peer] = line
-	return nil
-}
-
-func (d *fakeDesk) FreeRootPane() (string, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.rootPeer == "" {
-		return "", fmt.Errorf("no root session")
-	}
-	return d.rootPeer, nil
-}
-
-func (d *fakeDesk) StartRoot(peer, mode string, argv []string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.started = append(d.started, append([]string{peer, mode}, argv...))
-	return nil
-}
-
-func (d *fakeDesk) EndRoot(peer string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	d.ended = append(d.ended, peer)
-	return nil
 }
 
 func (d *fakeDesk) PaneOwner(pane string) (string, error) {

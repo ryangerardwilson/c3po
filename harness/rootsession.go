@@ -16,7 +16,7 @@ import (
 // peer commands. It is not confined. It has no worktree, scratch, or build
 // directory of its own and runs where the operator started it, with the
 // operator's environment, and the harness guarantees nothing about what it
-// does. It is not a jfdi request and waits for no release.
+// does.
 
 // rootPeerOps are the broker operations a root-session agent's broker
 // serves: who it is, its inbox, its links, and its messages. Writes, git,
@@ -28,8 +28,13 @@ const rootSessionPrompt = "You are the operator's own agent in the root session:
 	"You run outside the c3po harness sandbox with the operator's privileges: the filesystem, the network, the clipboard, " +
 	"credentials, and Wayland. You write files and run git and gh yourself; no broker stands between you and them, and the " +
 	"harness guarantees nothing about what you do. The harness records this Session and its peer: `c3po harness whoami` " +
-	"prints who you are, and `c3po harness inbox` reads your inbox. You are root already, so you file no `c3po harness jfdi` " +
-	"or `intervene`. A claude, codex, or grok you start here is root too: unconfined and recorded. " + rootFacts
+	"prints who you are, and `c3po harness inbox` reads your inbox. A claude, codex, or grok you start here is root too: unconfined and recorded. " + rootFacts
+
+// rootFacts is what every root agent is told about root.
+const rootFacts = "Root is the operator's own agent: it runs in a pane of the permanent root session, outside the harness sandbox, " +
+	"and only the operator starts it, by typing claude, codex, or grok in a root pane. " +
+	"Other root peers may be running in the other panes of the root session. " +
+	"Nothing reaches you with c3po harness send: no link has a root peer on either end."
 
 // launchRoot runs agent in the root pane pane: it gives the pane its root
 // peer when it has none, opens a root Session for it, or a child of the

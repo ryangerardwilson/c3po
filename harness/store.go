@@ -30,8 +30,6 @@ type Guard struct {
 	FailureClass     string
 	Evidence         string
 	RemovalCondition string
-	// RequestID is the intervention that added or changed the guard, or 0.
-	RequestID int
 }
 
 var now = func() int64 { return time.Now().Unix() }
@@ -82,12 +80,8 @@ func RecordGuard(g Guard) error {
 	if strings.TrimSpace(g.Evidence) == "" || strings.TrimSpace(g.RemovalCondition) == "" {
 		return fmt.Errorf("guard %q: a guard needs evidence and a removal condition", g.Name)
 	}
-	request := "NULL"
-	if g.RequestID != 0 {
-		request = itoa(g.RequestID)
-	}
-	return sqlxdb.Exec(fmt.Sprintf("INSERT INTO harness_guard(name, kind, failure_class, evidence, removal_condition, request_id) VALUES (%s, %s, %s, %s, %s, %s)",
-		q(g.Name), q(g.Kind), q(g.FailureClass), q(g.Evidence), q(g.RemovalCondition), request))
+	return sqlxdb.Exec(fmt.Sprintf("INSERT INTO harness_guard(name, kind, failure_class, evidence, removal_condition) VALUES (%s, %s, %s, %s, %s)",
+		q(g.Name), q(g.Kind), q(g.FailureClass), q(g.Evidence), q(g.RemovalCondition)))
 }
 
 // insertTask records a Task. requestedBy is the Session that asked for it

@@ -207,9 +207,9 @@ func recipientRefusal(peer, address, kind string) string {
 	case len(rows) == 0:
 		return fmt.Sprintf("%s is peer %s, which c3po has no record of; the operator checks c3po harness peer list", address, peer)
 	case rows[0].Kind != "harnessed" && kind == "ask":
-		return fmt.Sprintf("%s is a root peer, and no ask goes to root: root takes no question; when the operator wants root to act, they say jfdi and the agent files c3po harness jfdi", address)
+		return fmt.Sprintf("%s is a root peer, and no ask goes to root: root takes no question", address)
 	case rows[0].Kind != "harnessed":
-		return fmt.Sprintf("%s is a root peer, and no message goes to root; when the operator wants root to act, they say jfdi and the agent files c3po harness jfdi", address)
+		return fmt.Sprintf("%s is a root peer, and no message goes to root", address)
 	case rows[0].Closed != 0:
 		return fmt.Sprintf("%s is peer %s, which is closed; the operator checks c3po harness peer list", address, peer)
 	case rows[0].Open == 0:
@@ -370,9 +370,6 @@ var (
 // inbox, prints it, and marks it read. The sender runs it after an ask so
 // the operator hears the answer in the same turn.
 func (b *Broker) watch(s *Session, req brokerwire.Request, stdout, stderr io.Writer) int {
-	if len(req.Args) >= 1 && req.Args[0] == "jfdi" {
-		return b.watchJFDI(s, req.Args[1:], stdout, stderr)
-	}
 	peer := b.inboxOwner(s, stderr)
 	if peer == "" {
 		return 1

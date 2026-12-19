@@ -4,7 +4,7 @@
 Define how the harness removes ended, unused directories under its own root while keeping live work.
 ## Requirements
 ### Requirement: Defunct harness directories are swept when a Session starts
-When a top-level harness Session starts, the broker SHALL remove, under its harness root only, what ended and went unused for 30 days, where unused means the later of the recorded end time and the path's modification time is more than 30 days ago. For such an ended Session it SHALL remove the scratch and build directories, SHALL run `git worktree remove` without `--force` on the worktree, and SHALL remove `sessions/<id>/` only when that succeeded. It SHALL remove `root-runs/<id>/` of such an ended root run and `assignments/<message>.log` of such a task whose child Session ended. It MUST NOT remove an open Session's worktree, scratch, or build directory or any path that holds one, any path without a harness record, or any path outside the harness root, and it MUST NOT touch `c3po mess` worktrees. The sweep SHALL be safe to run twice, and a failure SHALL be printed without stopping the launch.
+When a top-level harness Session starts, the broker SHALL remove, under its harness root only, what ended and went unused for 30 days, where unused means the later of the recorded end time and the path's modification time is more than 30 days ago. For such an ended Session it SHALL remove the scratch and build directories, SHALL run `git worktree remove` without `--force` on the worktree, and SHALL remove `sessions/<id>/` only when that succeeded. It SHALL remove `assignments/<message>.log` of such a task whose child Session ended. It MUST NOT remove an open Session's worktree, scratch, or build directory or any path that holds one, any path without a harness record, or any path outside the harness root, and it MUST NOT touch `c3po mess` worktrees. The sweep SHALL be safe to run twice, and a failure SHALL be printed without stopping the launch. The sweep SHALL NOT look for root runs.
 
 #### Scenario: A clean ended Session goes
 - **GIVEN** a Session ended 40 days ago whose directory was last modified 40 days ago and whose worktree is clean
@@ -28,8 +28,8 @@ When a top-level harness Session starts, the broker SHALL remove, under its harn
 - **THEN** it SHALL remove nothing and SHALL report no failure
 
 #### Scenario: Root runs and task logs
-- **GIVEN** a root run that ended 40 days ago, one still running, and a task whose child Session is still open, each with a directory or log last modified 40 days ago
+- **GIVEN** a task whose child Session is still open, with a log last modified 40 days ago
 - **WHEN** a harness Session starts
-- **THEN** only the ended root run's `root-runs/<id>/` SHALL be gone
+- **THEN** that log SHALL stay
 - **AND** once the task's child Session has ended 40 days ago, its `assignments/<message>.log` SHALL be gone on the next sweep
 

@@ -185,7 +185,7 @@ func TestAnAskToRootIsRefused(t *testing.T) {
 	}
 	_, errs, code := w.ask(abc, "", "send", "root", "1", "ask", "--body", "can you fix the harness?")
 	if code != 1 || !refusedWith(t, abc, "recipient") ||
-		!strings.Contains(errs, "root 1 is a root peer, and no ask goes to root: root takes no question; when the operator wants root to act, they say jfdi") {
+		!strings.Contains(errs, "root 1 is a root peer, and no ask goes to root: root takes no question") {
 		t.Fatalf("an ask to root: %d %s", code, errs)
 	}
 	if n, _ := countWhere("harness_message", "1"); n != 0 || len(w.desk.asksFor(root)) != 0 {

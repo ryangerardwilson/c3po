@@ -277,6 +277,11 @@ func migrations() []migration {
 		// through the deferred foreign key check. Rollback: the previous
 		// binary ignores the column.
 		{25, "harness-task-base-branch", harnessTaskBaseBranch},
+		// jfdi and interventionist are gone. The root request, run, and
+		// write tables are dropped, and harness_guard is rebuilt without
+		// request_id. Checks keep pointing at their guard. Rollback: the
+		// previous binary expects the dropped tables.
+		{26, "drop-harness-root", harnessDropRoot},
 	}
 }
 
@@ -823,3 +828,23 @@ func migrationScript(m migration) string {
 		strconv.Itoa(m.version) + ", " + sqlQuote(m.name) + ", " + strconv.FormatInt(time.Now().UTC().Unix(), 10) + ");\n" +
 		m.sql + ";\nCOMMIT;\n"
 }
+
+const harnessDropRoot = "" +
+	"DROP TRIGGER IF EXISTS harness_guard_request;\n" +
+	"DROP TABLE IF EXISTS harness_root_write;\n" +
+	"DROP TABLE IF EXISTS harness_root_run;\n" +
+	"CREATE TEMP TABLE harness_guard_keep AS SELECT id, name, kind, failure_class, evidence, removal_condition FROM harness_guard;\n" +
+	"PRAGMA defer_foreign_keys = ON;\n" +
+	"DROP TABLE harness_guard;\n" +
+	"CREATE TABLE harness_guard (\n" +
+	"  id INTEGER PRIMARY KEY,\n" +
+	"  name TEXT NOT NULL UNIQUE CHECK (name <> ''),\n" +
+	"  kind TEXT NOT NULL CHECK (kind IN ('refuse', 'reverse', 'verify')),\n" +
+	"  failure_class TEXT NOT NULL CHECK (failure_class <> ''),\n" +
+	"  evidence TEXT NOT NULL CHECK (trim(evidence) <> ''),\n" +
+	"  removal_condition TEXT NOT NULL CHECK (trim(removal_condition) <> '')\n" +
+	") STRICT;\n" +
+	"INSERT INTO harness_guard(id, name, kind, failure_class, evidence, removal_condition) " +
+	"SELECT id, name, kind, failure_class, evidence, removal_condition FROM temp.harness_guard_keep;\n" +
+	"DROP TABLE temp.harness_guard_keep;\n" +
+	"DROP TABLE IF EXISTS harness_root_request"

@@ -202,7 +202,7 @@ func TestTesseractApplyThemeReadsOnlyTheWorktreeTheme(t *testing.T) {
 func TestWatchGoesToTheBroker(t *testing.T) {
 	t.Setenv(brokerwire.SocketEnv, "")
 	t.Setenv(brokerwire.RootSocketEnv, "")
-	for _, args := range [][]string{{"watch", "1"}, {"watch", "jfdi", "1"}} {
+	for _, args := range [][]string{{"watch", "1"}} {
 		var stdout, stderr bytes.Buffer
 		code := Run(args, &stdout, &stderr)
 		if code != 1 || !strings.Contains(stderr.String(), "not inside a harness Session") || strings.Contains(stderr.String(), "unknown command") {
@@ -213,7 +213,7 @@ func TestWatchGoesToTheBroker(t *testing.T) {
 	s := w.session()
 	t.Setenv(brokerwire.SocketEnv, s.Socket)
 	var stdout, stderr bytes.Buffer
-	if code := Run([]string{"watch", "jfdi"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "usage: c3po harness watch jfdi <request>") {
+	if code := Run([]string{"watch", "jfdi", "1"}, &stdout, &stderr); code == 0 || strings.Contains(stderr.String(), "watch jfdi <request>") {
 		t.Fatalf("watch jfdi in a Session: %d %q", code, stderr.String())
 	}
 }

@@ -141,10 +141,6 @@ func (b *Broker) handler(s *Session) brokerwire.Handler {
 			return b.whoami(s, req, stdout, stderr)
 		case "links":
 			return b.links(s, req, stdout, stderr)
-		case "jfdi":
-			return b.jfdi(s, req, stdout, stderr)
-		case "intervene":
-			return b.intervene(s, req, stdout, stderr)
 		}
 		fmt.Fprintf(stderr, "c3po: the broker does not do %q\n", req.Op)
 		return 2

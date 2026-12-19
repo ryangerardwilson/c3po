@@ -91,7 +91,7 @@ func TestASendRefusalNamesWhoFixesIt(t *testing.T) {
 		{[]string{"xyz", "5", "report"}, "address", "session xyz has 1 panes, so there is no xyz 5; the agent sends to an address c3po harness links lists"},
 		{[]string{"xyz", "1", "report"}, "link", "no link lets abc 3 send xyz 1 a report; the operator runs tesseract grant link abc 3 xyz 1 report"},
 		{[]string{"sh", "1", "report"}, "recipient", "sh 1 runs no harness Session, so a message to it is refused, not queued; the operator starts c3po claude, codex, or grok there"},
-		{[]string{"root", "1", "report"}, "recipient", "root 1 is a root peer, and no message goes to root; when the operator wants root to act, they say jfdi"},
+		{[]string{"root", "1", "report"}, "recipient", "root 1 is a root peer, and no message goes to root"},
 	}
 	for _, c := range cases {
 		_, errs, code := w.ask(abc, "", "send", append(c.args, "--body", "hi")...)
@@ -169,7 +169,7 @@ func TestTheLauncherPrintsWhoAndGivesThePrompt(t *testing.T) {
 	}
 	for _, fact := range []string{"reaches only your own subagents", "c3po harness send <session> <position> report|task|ask",
 		"A task is not answered by the pane it names", "An ask is how you get that pane's own answer", "c3po harness watch <id>", "c3po harness reply <id>",
-		"c3po harness tasks", "an ask to root is refused", "Root cannot be messaged", "c3po harness watch jfdi", "only when the operator says jfdi", "c3po harness intervene",
+		"c3po harness tasks", "an ask to root is refused", "Root cannot be messaged",
 		"c3po harness land --session <id>", "do not try to lock",
 		"land moves the branch the task was cut from, and leaves the checkout on its own branch",
 		"c3po harness install [--session <id>]"} {
@@ -214,12 +214,9 @@ func TestPromptArgsPerAgent(t *testing.T) {
 // A root agent the operator starts is told what root is, that other root
 // peers may exist, and that send does not reach it.
 func TestARootAgentIsToldWhatRootIs(t *testing.T) {
-	for _, run := range []RootRun{{}, {Request: 3, Mode: "jfdi", Kind: "jfdi", Want: "fix it"}} {
-		got := rootPrompt(run, "abc 3")
-		for _, fact := range []string{"Root is the operator's own agent", "Other root peers may be running", "Nothing reaches you with c3po harness send"} {
-			if !strings.Contains(got, fact) {
-				t.Fatalf("root prompt %q lacks %q", got, fact)
-			}
+	for _, fact := range []string{"Root is the operator's own agent", "Other root peers may be running", "Nothing reaches you with c3po harness send"} {
+		if !strings.Contains(rootSessionPrompt, fact) {
+			t.Fatalf("root prompt %q lacks %q", rootSessionPrompt, fact)
 		}
 	}
 }

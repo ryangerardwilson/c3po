@@ -11,7 +11,7 @@ import (
 )
 
 // The sweep removes defunct directories under the broker's root: an ended
-// Session's sessions/<id>, an ended root run's root-runs/<id>, and an ended
+// Session's sessions/<id>, and an ended
 // task's assignments/<message>.log, once each has gone unusedDays unused.
 // Unused is the later of the recorded end and the path's modification time.
 // It runs when a top-level Session starts, touches nothing outside the
@@ -51,7 +51,7 @@ func (b *Broker) sweepDefunct(cutoff int64) (int, error) {
 		return 0, fmt.Errorf("harness root %q is not absolute", b.Root)
 	}
 	removed := 0
-	for _, sweep := range []func(int64) (int, error){b.sweepSessions, b.sweepRootRuns, b.sweepAssignments} {
+	for _, sweep := range []func(int64) (int, error){b.sweepSessions, b.sweepAssignments} {
 		n, err := sweep(cutoff)
 		removed += n
 		if err != nil {
@@ -111,13 +111,6 @@ func (b *Broker) retireSession(dir string, r sweptSession, live []string) int {
 		removed++
 	}
 	return removed
-}
-
-// sweepRootRuns removes root-runs/<id> of each ended root run unused since
-// before cutoff.
-func (b *Broker) sweepRootRuns(cutoff int64) (int, error) {
-	return b.sweepEnded(filepath.Join(b.Root, "root-runs"), "",
-		"SELECT id, COALESCE(ended_at, 0) AS ended_at FROM harness_root_run", cutoff)
 }
 
 // sweepAssignments removes assignments/<message>.log of each task whose

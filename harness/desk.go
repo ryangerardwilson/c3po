@@ -36,16 +36,6 @@ type Desk interface {
 	// as the agent's next prompt once the agent is idle. Only an ask uses
 	// it, and line never holds a message body.
 	Ask(peer, line string) error
-	// MarkRequest marks the peer's pane with a pending root request; an
-	// empty line clears the mark.
-	MarkRequest(peer, line string) error
-	// FreeRootPane is a root peer whose pane is idle, after adding a pane
-	// to the root session when none is.
-	FreeRootPane() (string, error)
-	// StartRoot runs argv in the root peer's pane, which looks like mode.
-	StartRoot(peer, mode string, argv []string) error
-	// EndRoot gives the root peer's pane back its free look.
-	EndRoot(peer string) error
 	// PaneSession is where a pane sits, read from tmux now.
 	PaneSession(pane string) (Place, error)
 	// Manage makes the live tmux session a managed work session.
@@ -167,25 +157,6 @@ func (d tesseractDesk) Notice(peer, line string) error {
 
 func (d tesseractDesk) Ask(peer, line string) error {
 	_, err := d.run("ask", "peer", peer, line)
-	return err
-}
-
-func (d tesseractDesk) MarkRequest(peer, line string) error {
-	_, err := d.run("mark", "request", peer, line)
-	return err
-}
-
-func (d tesseractDesk) FreeRootPane() (string, error) {
-	return d.run("free", "root", "pane")
-}
-
-func (d tesseractDesk) StartRoot(peer, mode string, argv []string) error {
-	_, err := d.run(append([]string{"start", "root", peer, mode, "--"}, argv...)...)
-	return err
-}
-
-func (d tesseractDesk) EndRoot(peer string) error {
-	_, err := d.run("end", "root", peer)
 	return err
 }
 

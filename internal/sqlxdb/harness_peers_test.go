@@ -298,7 +298,7 @@ func TestHarnessGuardRequestKeepsGuards(t *testing.T) {
 	if err := sqliteExec(path, rows); err != nil {
 		t.Fatal(err)
 	}
-	if err := migrate(path); err != nil {
+	if err := sqliteExec(path, migrationScript(migrations()[20])); err != nil {
 		t.Fatal(err)
 	}
 	if err := sqliteExec(path, "UPDATE harness_guard SET request_id = 7"); err != nil {
@@ -307,5 +307,21 @@ func TestHarnessGuardRequestKeepsGuards(t *testing.T) {
 	rerun(t, path, 21)
 	wantJSON(t, path, "SELECT g.id, g.request_id, c.name FROM harness_guard g JOIN harness_check c ON c.guard_id = g.id", `[{"id":4,"request_id":7,"name":"git"}]`)
 	refused(t, path, "UPDATE harness_guard SET request_id = 8", "a guard recorded a jfdi")
+	noDanglingKeys(t, path)
+}
+
+// Version 26 drops the root request tables and the guard request column.
+func TestHarnessRootTablesAreDropped(t *testing.T) {
+	path := migrateTo(t, 25)
+	if err := sqliteExec(path, "INSERT INTO harness_guard(id, name, kind, failure_class, evidence, removal_condition) VALUES (4, 'git', 'refuse', 'push', 'e', 'r')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(path); err != nil {
+		t.Fatal(err)
+	}
+	rerun(t, path, 26)
+	wantJSON(t, path, "SELECT id, name FROM harness_guard", `[{"id":4,"name":"git"}]`)
+	refused(t, path, "SELECT request_id FROM harness_guard", "the guard request column stayed")
+	refused(t, path, "SELECT id FROM harness_root_request", "the root request table stayed")
 	noDanglingKeys(t, path)
 }

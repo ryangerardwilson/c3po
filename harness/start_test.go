@@ -183,9 +183,6 @@ func TestABareNameInTheRootSessionIsUnconfinedAndRecorded(t *testing.T) {
 	if n, _ := countWhere("harness_task", "status = 'ended'"); n != 1 {
 		t.Fatal("the root Session's Task did not end")
 	}
-	if n, _ := countWhere("harness_root_request", "1 = 1"); n != 0 {
-		t.Fatal("a root start filed a request")
-	}
 }
 
 // A bare name started by the root agent in its own pane is root again: a

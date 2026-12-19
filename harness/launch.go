@@ -426,8 +426,7 @@ start an agent inside the harness
   pane, if one is), keeps its broker listening for whoami, inbox, read,
   watch, links, tasks, send, and reply, and runs the agent unconfined, in
   this directory, with the operator's environment, and the harness
-  guarantees nothing about what it does. It files no jfdi and waits for no
-  release. Anywhere else the agent is confined: in a tmux session that is
+  guarantees nothing about what it does. Anywhere else the agent is confined: in a tmux session that is
   not managed, tesseract manage session makes it managed first, and a name
   it refuses stops the launch; outside tmux, from a terminal or a pipe,
   the agent runs confined in this process, in a Session with no peer, and
@@ -467,8 +466,7 @@ start an agent inside the harness
   The launcher prints the Session's identity line, the one c3po harness
   whoami prints, and gives the agent the harness prompt: its own messaging
   tool reaches only its subagents, peers are reached with c3po harness
-  send, root cannot be messaged, and jfdi and intervene are how it asks
-  the operator ([agents.<name>] prompt_args in the harness config).
+  send, and root cannot be messaged ([agents.<name>] prompt_args in the harness config).
   Inside a Session, the same command asks the broker for a child Session,
   whichever agent the Session runs. --help, -h, help, --version, and
   version alone, and grok export, open none: the broker runs the agent's
