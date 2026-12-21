@@ -120,6 +120,7 @@ func report(err error, line string) int {
 func store(t *testing.T) (root, log string) {
 	t.Helper()
 	t.Setenv("C3PO_ACTOR", "")
+	t.Setenv("HOME", t.TempDir())
 	root, log = t.TempDir(), filepath.Join(t.TempDir(), "calls")
 	t.Setenv("S3_ROOT", root)
 	t.Setenv("NEBULA_BIN", os.Args[0])
@@ -161,12 +162,12 @@ func TestAPrivateSavePutsSKILLmdInNebulaS3(t *testing.T) {
 	repo, remote := checkout(t)
 	root, log := store(t)
 	head := run(t, repo, "git", "rev-parse", "HEAD")
-	dir := draft(t, "notes", "---\nname: notes\n---\nKeep notes.\n")
+	dir := draft(t, "notes", "---\nname: notes\ndescription: d\n---\nKeep notes.\n")
 	code, out := c3po("save", "--tier", "private", "--name", "notes", "--path", dir, "--repo", repo)
 	if code != 0 || !strings.Contains(out, "put s3://skills/private/notes/SKILL.md") {
 		t.Fatalf("%d %s", code, out)
 	}
-	want := map[string]string{"private/notes/SKILL.md": "---\nname: notes\n---\nKeep notes.\n"}
+	want := map[string]string{"private/notes/SKILL.md": "---\nname: notes\ndescription: d\n---\nKeep notes.\n"}
 	if got := objects(t, root); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("objects %v", got)
 	}
@@ -188,11 +189,11 @@ func TestASecondPrivateSaveReplacesTheSkill(t *testing.T) {
 	root, log := store(t)
 	write(t, filepath.Join(root, privateBucket, "private", "notes-old", "SKILL.md"), "other\n")
 	write(t, filepath.Join(root, privateBucket, "private", "notes", "runbooks", "gone.md"), "gone\n")
-	dir := draft(t, "notes", "v1\n")
+	dir := draft(t, "notes", skillBody("notes", "v1\n"))
 	if code, out := c3po("save", "--tier", "private", "--name", "notes", "--path", dir); code != 0 {
 		t.Fatalf("%d %s", code, out)
 	}
-	write(t, filepath.Join(dir, "SKILL.md"), "v2\n")
+	write(t, filepath.Join(dir, "SKILL.md"), skillBody("notes", "v2\n"))
 	if err := os.Remove(log); err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +201,7 @@ func TestASecondPrivateSaveReplacesTheSkill(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("%d %s", code, out)
 	}
-	want := map[string]string{"private/notes/SKILL.md": "v2\n", "private/notes-old/SKILL.md": "other\n"}
+	want := map[string]string{"private/notes/SKILL.md": skillBody("notes", "v2\n"), "private/notes-old/SKILL.md": "other\n"}
 	if got := objects(t, root); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("objects %v", got)
 	}
@@ -271,7 +272,7 @@ func TestPrivateListGetRenameRemove(t *testing.T) {
 	if code, out := c3po("get", "--tier", "private", "--name", "alpha", "--path", file); code != 0 {
 		t.Fatalf("get %d %s", code, out)
 	}
-	if body, _ := os.ReadFile(file); string(body) != "alpha body\n" {
+	if body, _ := os.ReadFile(file); string(body) != skillBody("alpha", "alpha body\n") {
 		t.Fatalf("get wrote %q", body)
 	}
 	if code, out := c3po("rename", "--tier", "private", "--from", "alpha", "--to", "beta", "--repo", repo); code != 1 || !strings.Contains(out, "beta already exists") {
@@ -283,7 +284,7 @@ func TestPrivateListGetRenameRemove(t *testing.T) {
 	if code, out := c3po("remove", "--tier", "private", "--name", "beta", "--repo", repo); code != 0 {
 		t.Fatalf("remove %d %s", code, out)
 	}
-	want := map[string]string{"private/gamma/SKILL.md": "alpha body\n", "private/loose/notes.md": "no SKILL.md\n"}
+	want := map[string]string{"private/gamma/SKILL.md": skillBody("alpha", "alpha body\n"), "private/loose/notes.md": "no SKILL.md\n"}
 	if got := objects(t, root); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("objects %v", got)
 	}

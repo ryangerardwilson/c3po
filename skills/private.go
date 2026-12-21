@@ -31,6 +31,9 @@ func savePrivate(r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if err := checkSkillFile(file); err != nil {
+		return Result{}, err
+	}
 	bin, err := s3Bin()
 	if err != nil {
 		return Result{}, err
@@ -58,7 +61,7 @@ func savePrivate(r Request) (Result, error) {
 		}
 		res.Objects = append(res.Objects, out)
 	}
-	return res, nil
+	return withPublish(res, nil, func() error { return publishPrivate(r.Name, file) })
 }
 
 // removePrivate deletes s3://skills/private/<name>/SKILL.md.
@@ -78,7 +81,7 @@ func removePrivate(r Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Objects: []string{out}}, nil
+	return withPublish(Result{Objects: []string{out}}, nil, func() error { return unpublish(r.Name) })
 }
 
 // renamePrivate copies the private skill r.Name to r.To and then deletes
@@ -109,7 +112,12 @@ func renamePrivate(r Request) (Result, error) {
 		return res, err
 	}
 	res.Objects = append(res.Objects, out)
-	return res, nil
+	return withPublish(res, nil, func() error {
+		if err := unpublish(r.Name); err != nil {
+			return err
+		}
+		return publishStoredPrivate(r.To)
+	})
 }
 
 // List returns the names of the private skills, sorted: each name that has

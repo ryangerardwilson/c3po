@@ -74,6 +74,9 @@ func Save(r Request) (Result, error) {
 	if r.Tier == "private" {
 		return savePrivate(r)
 	}
+	if err := checkSkillFile(filepath.Join(r.Path, "SKILL.md")); err != nil {
+		return Result{}, err
+	}
 	rel := skillPath(r.Name)
 	message := "Update " + r.Name
 	if !inHead(r.Repo, rel) {
@@ -82,7 +85,8 @@ func Save(r Request) (Result, error) {
 	if err := replaceDir(r.Path, filepath.Join(r.Repo, rel)); err != nil {
 		return Result{}, err
 	}
-	return commitAndPush(r.Repo, message, rel)
+	res, err := commitAndPush(r.Repo, message, rel)
+	return withPublish(res, err, func() error { return publishPublic(r.Repo, r.Name) })
 }
 
 // Remove deletes the public skill r.Name, commits Remove <name>, and pushes.
@@ -101,7 +105,8 @@ func Remove(r Request) (Result, error) {
 	if err := os.RemoveAll(filepath.Join(r.Repo, rel)); err != nil {
 		return Result{}, err
 	}
-	return commitAndPush(r.Repo, "Remove "+r.Name, rel)
+	res, err := commitAndPush(r.Repo, "Remove "+r.Name, rel)
+	return withPublish(res, err, func() error { return unpublish(r.Name) })
 }
 
 // Rename moves the public skill r.Name to r.To, commits Rename <from> to
@@ -127,7 +132,13 @@ func Rename(r Request) (Result, error) {
 	if err := os.Rename(filepath.Join(r.Repo, from), filepath.Join(r.Repo, to)); err != nil {
 		return Result{}, err
 	}
-	return commitAndPush(r.Repo, "Rename "+r.Name+" to "+r.To, from, to)
+	res, err := commitAndPush(r.Repo, "Rename "+r.Name+" to "+r.To, from, to)
+	return withPublish(res, err, func() error {
+		if err := unpublish(r.Name); err != nil {
+			return err
+		}
+		return publishPublic(r.Repo, r.To)
+	})
 }
 
 // Promote prints the diff that publishing the private skill r.Name would
@@ -149,10 +160,14 @@ func Promote(r Request, diff io.Writer) (Result, error) {
 	if !r.Apply {
 		return Result{}, nil
 	}
+	if err := checkSkillFile(filepath.Join(r.Path, "SKILL.md")); err != nil {
+		return Result{}, err
+	}
 	if err := replaceDir(r.Path, filepath.Join(r.Repo, rel)); err != nil {
 		return Result{}, err
 	}
-	return commitAndPush(r.Repo, "Promote "+r.Name, rel)
+	res, err := commitAndPush(r.Repo, "Promote "+r.Name, rel)
+	return withPublish(res, err, func() error { return publishPublic(r.Repo, r.Name) })
 }
 
 // check refuses an agent, a bad tier or name, and, for the public tier, a

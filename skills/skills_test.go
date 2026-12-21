@@ -14,11 +14,12 @@ import (
 func checkout(t *testing.T) (repo, remote string) {
 	t.Helper()
 	t.Setenv("C3PO_ACTOR", "")
+	t.Setenv("HOME", t.TempDir())
 	remote = filepath.Join(t.TempDir(), "skills.git")
 	repo = filepath.Join(t.TempDir(), "skills")
 	run(t, "", "git", "init", "-q", "--bare", "-b", "main", remote)
 	run(t, "", "git", "clone", "-q", remote, repo)
-	write(t, filepath.Join(repo, skillRoot, "alpha", "SKILL.md"), "alpha\n")
+	write(t, filepath.Join(repo, skillRoot, "alpha", "SKILL.md"), skillBody("alpha", "alpha\n"))
 	run(t, repo, "git", "checkout", "-q", "-b", "main")
 	run(t, repo, "git", "add", "-A")
 	run(t, repo, "git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init")
@@ -47,10 +48,17 @@ func write(t *testing.T, path, body string) {
 	}
 }
 
+func skillBody(name, body string) string {
+	if strings.HasPrefix(body, "---\n") {
+		return body
+	}
+	return "---\nname: " + name + "\ndescription: d\n---\n" + body
+}
+
 func draft(t *testing.T, name, body string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), name)
-	write(t, filepath.Join(dir, "SKILL.md"), body)
+	write(t, filepath.Join(dir, "SKILL.md"), skillBody(name, body))
 	return dir
 }
 
@@ -177,5 +185,20 @@ func TestAFailedPushKeepsTheCommit(t *testing.T) {
 	}
 	if run(t, repo, "git", "log", "-1", "--format=%s") != "Add deploy" {
 		t.Fatal("the commit was lost")
+	}
+}
+
+// A save without YAML frontmatter writes nothing.
+func TestSaveRefusesMissingFrontmatter(t *testing.T) {
+	repo, remote := checkout(t)
+	before := run(t, "", "git", "--git-dir", remote, "rev-parse", "main")
+	dir := filepath.Join(t.TempDir(), "deploy")
+	write(t, filepath.Join(dir, "SKILL.md"), "# Deploy\n")
+	code, out := c3po("save", "--tier", "public", "--name", "deploy", "--path", dir, "--repo", repo)
+	if code == 0 || !strings.Contains(out, "YAML frontmatter") {
+		t.Fatalf("%d %s", code, out)
+	}
+	if run(t, "", "git", "--git-dir", remote, "rev-parse", "main") != before {
+		t.Fatal("a skill without frontmatter was pushed")
 	}
 }

@@ -27,9 +27,14 @@ write a skill; r2d2 skills is the screen
     write the private skill's SKILL.md to file
   c3po skills promote --name <name> --repo <checkout> --path <dir> [--apply]
     print the diff publishing a private skill would make; write only with --apply
+  c3po skills sync --repo <checkout>
+    publish every public and private skill into ~/.agents/skills
 
 A commit holds only that skill's paths, as Ryan Gerard Wilson, and only main
 is pushed, never forced. A failed push keeps the commit.
+
+A save, and an applied promote, refuse a SKILL.md that does not start
+with YAML frontmatter whose name and description are non-empty.
 
 A private skill is one file. save takes a directory whose only file is
 SKILL.md; any other file is an error and nothing is put. save makes the
@@ -65,6 +70,13 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		res, err = Get(r)
 	case "promote":
 		res, err = Promote(r, stdout)
+	case "sync":
+		err = Sync(r)
+		if err != nil {
+			fmt.Fprintln(stderr, "c3po skills:", err)
+			return 1
+		}
+		return 0
 	default:
 		fmt.Fprintf(stderr, "c3po skills: unknown command %q\n", args[0])
 		fmt.Fprint(stderr, helpText)

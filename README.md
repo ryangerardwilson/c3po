@@ -44,9 +44,10 @@ c3po usage [prefix]
 c3po skills save|remove|rename --tier public|private ...
 c3po skills list|get --tier private ...
 c3po skills promote --name <name> --repo <checkout> --path <dir> [--apply]
+c3po skills sync --repo <checkout>
 ```
 
-A public skill is committed to the skills git checkout and pushed. A private skill is one `SKILL.md` in `nebula s3`. `promote` prints the diff that publishing a private skill would make and writes only with `--apply`. An agent is refused every skills command.
+A public skill is committed to the skills git checkout and pushed. A private skill is one `SKILL.md` in `nebula s3`. A save requires YAML frontmatter with a non-empty `name` and `description`. `promote` prints the diff that publishing a private skill would make and writes only with `--apply`. Each write, and `sync`, publishes a derived copy into `~/.agents/skills` so an agent can discover the skill. The checkout and the s3 object stay the source of truth. An agent is refused every skills command.
 
 ### Help and records
 
