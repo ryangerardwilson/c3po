@@ -15,7 +15,7 @@ import (
 // createTools write a whole file. Aimed at a path that does not exist they
 // are a create, which cannot clobber anything, so they are allowed.
 var createTools = map[string]bool{
-	"write": true, "writefile": true, "create": true, "createorupdatefile": true,
+	"write": true, "writefile": true, "writetofile": true, "create": true, "createorupdatefile": true,
 }
 
 // readTools read one file and may bound it with offset/limit.
@@ -31,7 +31,7 @@ func (j *judge) read(input map[string]any, cwd string) (Decision, error) {
 		return allow(), nil
 	}
 	max := j.cfg.Enforcement.MaxReadLines
-	if limit, ok := intField(input, "limit"); ok && limit > 0 && limit <= max {
+	if readBounded(input, max) {
 		return allow(), nil
 	}
 	n, text := textLines(target)
@@ -52,6 +52,22 @@ func (j *judge) read(input map[string]any, cwd string) (Decision, error) {
 	}
 	return deny(fmt.Sprintf("enforced workspace %s: %s has %d lines, over max_read_lines %d. Pass limit <= %d to Read, or run: c3po ast read %s --lines %d-%d",
 		repo, filepath.Base(target), n, max, max, j.pathArg(repo, target, cwd), start, end)), nil
+}
+
+func readBounded(input map[string]any, max int) bool {
+	if limit, ok := intField(input, "limit"); ok && limit > 0 && limit <= max {
+		return true
+	}
+	if end, ok := intField(input, "EndLine"); ok && end > 0 {
+		start := 1
+		if s, ok := intField(input, "StartLine"); ok && s > 0 {
+			start = s
+		}
+		if end >= start && end-start+1 <= max {
+			return true
+		}
+	}
+	return false
 }
 
 // patchSources names every way to hand c3po ast patch its text.

@@ -18,14 +18,26 @@ import (
 
 const shellDenyDefault = "use c3po ast patch/create/move/delete, or c3po ast exec -- <generator>"
 
-// Request is a host pre-tool-use event (Claude/Codex-like).
+// Request is a host pre-tool-use event (Claude/Codex/Grok or Antigravity toolCall).
 type Request struct {
 	ToolName  string         `json:"tool_name"`
 	ToolInput map[string]any `json:"tool_input"`
+	ToolCall  *agyToolCall   `json:"toolCall,omitempty"`
 	Command   string         `json:"command"`
 	Name      string         `json:"name"`
-	// Cwd is the host session directory (Claude Code sends it on every event).
+	// Cwd is the host session directory (Claude Code and Antigravity send it on every event).
 	Cwd string `json:"cwd"`
+}
+
+type agyToolCall struct {
+	ID   string         `json:"id"`
+	Name string         `json:"name"`
+	Args map[string]any `json:"args"`
+}
+
+type agyDecision struct {
+	Decision string `json:"decision"`
+	Reason   string `json:"reason,omitempty"`
 }
 
 // Decision is returned to the host.
@@ -48,6 +60,7 @@ var denyTools = map[string]bool{
 	"notebookedit": true, "notebook_edit": true,
 	"createorupdatefile": true, "delete_file": true, "deletefile": true,
 	"edit_file": true, "editfile": true, "write_file": true, "writefile": true,
+	"writetofile": true, "replacefilecontent": true, "multireplacefilecontent": true,
 	"filepatch": true, "filewrite": true, "multiedit": true, "multi_edit": true,
 }
 
@@ -64,18 +77,19 @@ func Evaluate(req Request, cfg config.Config, cwd, rootOverride string) (Decisio
 	}
 	j := &judge{cfg: cfg, override: rootOverride, measured: map[string]bool{}}
 
+	input := toolInput(req)
 	if readTools[tool] {
-		return j.read(req.ToolInput, cwd)
+		return j.read(input, cwd)
 	}
 
 	if denyTools[tool] {
-		target := targetPath(req.ToolInput, cwd)
+		target := targetPath(input, cwd)
 		if target == "" {
 			target = absPath(".", cwd) // no path given: judge the session directory
 		}
 		if createTools[tool] {
 			if _, err := os.Lstat(target); os.IsNotExist(err) {
-				dec, err, stop := j.gateNewFile(target, req.ToolInput)
+				dec, err, stop := j.gateNewFile(target, input)
 				if err != nil || stop {
 					return dec, err
 				}
@@ -91,8 +105,8 @@ func Evaluate(req Request, cfg config.Config, cwd, rootOverride string) (Decisio
 
 	if isShellish(name) {
 		cmd := strings.TrimSpace(req.Command)
-		if cmd == "" && req.ToolInput != nil {
-			cmd = firstString(req.ToolInput, "command", "cmd", "script", "code")
+		if cmd == "" && input != nil {
+			cmd = firstString(input, "command", "CommandLine", "cmd", "script", "code")
 		}
 		an := analyzeShell(cmd, cwd, &j.cfg)
 		if dec, ok := worktreeDeny(an); ok {
@@ -171,6 +185,12 @@ func Run(in io.Reader, out io.Writer, cfg config.Config, cwd, rootOverride strin
 	}
 	enc := json.NewEncoder(out)
 	enc.SetEscapeHTML(false)
+	if req.ToolCall != nil {
+		return enc.Encode(agyDecision{
+			Decision: dec.PermissionDecision,
+			Reason:   dec.PermissionDecisionReason,
+		})
+	}
 	return enc.Encode(dec)
 }
 
@@ -221,7 +241,7 @@ func isShellish(name string) bool {
 	n := normalizeTool(name)
 	switch n {
 	case "bash", "shell", "terminal", "runterminalcommand", "run_terminal_command",
-		"exec", "execute", "powershell", "cmd", "run":
+		"runcommand", "exec", "execute", "powershell", "cmd", "run":
 		return true
 	default:
 		return strings.Contains(n, "shell") || strings.Contains(n, "bash") || strings.Contains(n, "terminal")
@@ -233,13 +253,26 @@ func toolName(req Request) string {
 	if name == "" {
 		name = strings.ToLower(strings.TrimSpace(req.Name))
 	}
+	if name == "" && req.ToolCall != nil {
+		name = strings.ToLower(strings.TrimSpace(req.ToolCall.Name))
+	}
 	return name
+}
+
+func toolInput(req Request) map[string]any {
+	if req.ToolInput != nil {
+		return req.ToolInput
+	}
+	if req.ToolCall != nil {
+		return req.ToolCall.Args
+	}
+	return nil
 }
 
 // targetPath returns the absolute file a file tool would change, or "" when
 // the input names no path.
 func targetPath(input map[string]any, cwd string) string {
-	p := firstString(input, "file_path", "notebook_path", "path", "filePath", "target_file")
+	p := firstString(input, "file_path", "notebook_path", "path", "Path", "filePath", "target_file", "TargetFile", "AbsolutePath")
 	if strings.TrimSpace(p) == "" {
 		return ""
 	}
@@ -361,7 +394,7 @@ func writeBody(input map[string]any) (string, bool) {
 	if input == nil {
 		return "", false
 	}
-	for _, key := range []string{"content", "contents", "file_text", "text", "body"} {
+	for _, key := range []string{"content", "Content", "CodeContent", "contents", "file_text", "text", "body"} {
 		v, ok := input[key]
 		if !ok {
 			continue
