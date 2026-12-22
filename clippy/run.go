@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 	"github.com/ryangerardwilson/c3po/internal/version"
 )
 
@@ -29,10 +30,14 @@ On a terminal with no text, this help is printed instead.
 
 // Run serves c3po clippy. args are the words after clippy.
 func Run(args []string, stdout, stderr io.Writer) int {
-	return run(args, stdout, stderr, os.Stdin, WLCopy{})
+	return runWithBroker(args, stdout, stderr, os.Stdin, WLCopy{}, brokerwire.Socket())
 }
 
 func run(args []string, stdout, stderr io.Writer, stdin io.Reader, board Clipboard) int {
+	return runWithBroker(args, stdout, stderr, stdin, board, "")
+}
+
+func runWithBroker(args []string, stdout, stderr io.Writer, stdin io.Reader, board Clipboard, broker string) int {
 	if len(args) == 1 && helpWord(args[0]) {
 		return showHelp(stdout)
 	}
@@ -52,6 +57,13 @@ func run(args []string, stdout, stderr io.Writer, stdin io.Reader, board Clipboa
 		fmt.Fprintln(stderr, "usage: c3po clippy [text...]")
 		fmt.Fprint(stderr, Help)
 		return 2
+	}
+	if broker != "" {
+		code, err := brokerwire.Call(broker, brokerwire.Request{Op: CopyOp, Stdin: []byte(text)}, stdout, stderr)
+		if err != nil {
+			fmt.Fprintln(stderr, "c3po:", err)
+		}
+		return code
 	}
 	return copyText(text, stdout, stderr, board)
 }

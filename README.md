@@ -36,7 +36,7 @@ c3po tunnel add|remove|list|start|stop|status|logs|run
 c3po usage [prefix]
 ```
 
-`ast` traces a symbol's callers and impact, then creates, patches, and applies files by hash; new code above a complexity limit is refused. Inside a k2so Session the worktree is read-only, so `c3po ast` writes go to the broker named by `C3PO_BROKER`. `pass` and `tunnel` run `nebula crypt` and `nebula tunnel`.
+`ast` traces a symbol's callers and impact, then creates, patches, and applies files by hash; new code above a complexity limit is refused. Inside a k2so Session the worktree is read-only and Wayland is hidden, so `c3po ast` writes and `c3po clippy` copies go to the broker named by `C3PO_BROKER`. `pass` and `tunnel` run `nebula crypt` and `nebula tunnel`.
 
 ### Skills
 

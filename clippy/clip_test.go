@@ -2,6 +2,7 @@ package clippy
 
 import (
 	"bytes"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -96,5 +97,73 @@ func TestWLCopyReturnsWhileTheServerStaysOpen(t *testing.T) {
 	got, _ := os.ReadFile(out)
 	if string(got) != "line one\nline two\n" {
 		t.Fatalf("clipboard = %q", got)
+	}
+}
+
+func listenWayland(t *testing.T, dir, name string) {
+	t.Helper()
+	l, err := net.Listen("unix", filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+}
+
+func TestWLCopyDiscoversLiveWaylandSocketWhenUnsetOrStale(t *testing.T) {
+	runDir := t.TempDir()
+	// A lock file and a dead socket file must be skipped in favor of wayland-1.
+	if err := os.WriteFile(filepath.Join(runDir, "wayland-0.lock"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dead, err := net.Listen("unix", filepath.Join(runDir, "wayland-0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = dead.Close()
+	listenWayland(t, runDir, "wayland-1")
+
+	binDir := t.TempDir()
+	seenDisplay := filepath.Join(binDir, "display")
+	script := "#!/bin/sh\nprintf '%s' \"${WAYLAND_DISPLAY:-}\" > \"$CLIP_DISPLAY\"\ncat >/dev/null\n"
+	bin := filepath.Join(binDir, "wl-copy")
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unset WAYLAND_DISPLAY discovers wayland-1.
+	env := []string{"PATH=" + binDir + ":/usr/bin:/bin", "XDG_RUNTIME_DIR=" + runDir, "CLIP_DISPLAY=" + seenDisplay}
+	if err := (WLCopy{Bin: bin, Env: env}).Copy("hello", &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(seenDisplay); string(got) != "wayland-1" {
+		t.Fatalf("unset WAYLAND_DISPLAY resolved to %q, want wayland-1", got)
+	}
+
+	// Stale WAYLAND_DISPLAY=wayland-0 is replaced with live wayland-1.
+	staleEnv := append(env, "WAYLAND_DISPLAY=wayland-0")
+	if err := (WLCopy{Bin: bin, Env: staleEnv}).Copy("hello", &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(seenDisplay); string(got) != "wayland-1" {
+		t.Fatalf("stale WAYLAND_DISPLAY resolved to %q, want wayland-1", got)
+	}
+
+	// Synthetic WAYLAND_DISPLAY with no live sockets in XDG_RUNTIME_DIR is kept intact.
+	emptyRun := t.TempDir()
+	synthEnv := []string{"PATH=" + binDir + ":/usr/bin:/bin", "XDG_RUNTIME_DIR=" + emptyRun, "WAYLAND_DISPLAY=wayland-test", "CLIP_DISPLAY=" + seenDisplay}
+	if err := (WLCopy{Bin: bin, Env: synthEnv}).Copy("hello", &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(seenDisplay); string(got) != "wayland-test" {
+		t.Fatalf("synthetic WAYLAND_DISPLAY became %q, want wayland-test", got)
 	}
 }

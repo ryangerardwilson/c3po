@@ -3,10 +3,17 @@ package clippy
 import (
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 )
+
+// CopyOp is the broker operation c3po clippy asks for inside a Session.
+const CopyOp = "clippy"
 
 // Clipboard receives copied text. Tests replace it.
 type Clipboard interface {
@@ -36,7 +43,7 @@ func (w WLCopy) Copy(text string, stderr io.Writer) error {
 		bin = found
 	}
 	cmd := exec.Command(bin)
-	cmd.Env = w.Env
+	cmd.Env = resolveEnv(w.Env)
 	cmd.Stdin = strings.NewReader(text)
 	if file, ok := stderr.(*os.File); ok {
 		cmd.Stderr = file
@@ -45,4 +52,88 @@ func (w WLCopy) Copy(text string, stderr io.Writer) error {
 		return errors.New("Unable to copy to the clipboard.")
 	}
 	return nil
+}
+
+// ResolveWaylandDisplay finds a live Wayland socket name for env. When
+// WAYLAND_DISPLAY is already live it returns that value. When it is unset
+// or not accepting connections, it scans XDG_RUNTIME_DIR/wayland-* (skipping
+// *.lock files) for a live Unix socket. If none is live, ok is false.
+func ResolveWaylandDisplay(env []string) (string, bool) {
+	wd := envLookup(env, "WAYLAND_DISPLAY")
+	runtimeDir := envLookup(env, "XDG_RUNTIME_DIR")
+	if wd != "" && isLiveWaylandSocket(waylandSocketPath(runtimeDir, wd)) {
+		return wd, true
+	}
+	if runtimeDir == "" {
+		return "", false
+	}
+	matches, _ := filepath.Glob(filepath.Join(runtimeDir, "wayland-*"))
+	sort.Strings(matches)
+	for _, p := range matches {
+		if strings.HasSuffix(p, ".lock") {
+			continue
+		}
+		if isLiveWaylandSocket(p) {
+			return filepath.Base(p), true
+		}
+	}
+	return "", false
+}
+
+func resolveEnv(env []string) []string {
+	base := env
+	if base == nil {
+		base = os.Environ()
+	}
+	wd, ok := ResolveWaylandDisplay(base)
+	if !ok || wd == envLookup(base, "WAYLAND_DISPLAY") {
+		return env
+	}
+	return setEnvValue(base, "WAYLAND_DISPLAY", wd)
+}
+
+func waylandSocketPath(runtimeDir, display string) string {
+	if filepath.IsAbs(display) || runtimeDir == "" {
+		return display
+	}
+	return filepath.Join(runtimeDir, display)
+}
+
+func isLiveWaylandSocket(path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode()&os.ModeSocket == 0 {
+		return false
+	}
+	conn, err := net.DialTimeout("unix", path, 200*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+func envLookup(env []string, key string) string {
+	prefix := key + "="
+	val := ""
+	for _, kv := range env {
+		if after, ok := strings.CutPrefix(kv, prefix); ok {
+			val = after
+		}
+	}
+	return val
+}
+
+func setEnvValue(env []string, key, value string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if strings.HasPrefix(kv, prefix) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, prefix+value)
 }

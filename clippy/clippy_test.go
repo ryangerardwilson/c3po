@@ -3,10 +3,15 @@ package clippy
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 )
 
 type fakeBoard struct {
@@ -134,5 +139,60 @@ func TestHelpAndVersionDoNotCopy(t *testing.T) {
 	code = run([]string{"version"}, &out, &errb, strings.NewReader("secret"), board)
 	if code != 0 || board.called || !strings.HasPrefix(out.String(), "c3po ") {
 		t.Fatalf("version code %d called %v out %q", code, board.called, out.String())
+	}
+}
+
+func TestBrokerForwardsCopyAndKeepsLocalChecks(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "broker.sock")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+
+	var gotReq brokerwire.Request
+	called := false
+	go func() {
+		_ = brokerwire.Serve(l, func(req brokerwire.Request, stdout, stderr io.Writer) int {
+			called = true
+			gotReq = req
+			fmt.Fprintln(stdout, "copied")
+			return 0
+		})
+	}()
+
+	board := &fakeBoard{}
+	var out, errb bytes.Buffer
+	code := runWithBroker(nil, &out, &errb, strings.NewReader("line one\nline two\n"), board, sock)
+	if code != 0 || out.String() != "copied\n" || errb.Len() != 0 {
+		t.Fatalf("code %d out %q err %q", code, out.String(), errb.String())
+	}
+	if board.called || !called {
+		t.Fatalf("board.called=%v broker called=%v", board.called, called)
+	}
+	if gotReq.Op != CopyOp || len(gotReq.Args) != 0 || string(gotReq.Stdin) != "line one\nline two\n" {
+		t.Fatalf("req = %#v", gotReq)
+	}
+
+	// Empty text and help still resolve locally without dialing the broker.
+	called = false
+	out.Reset()
+	errb.Reset()
+	if code := runWithBroker(nil, &out, &errb, strings.NewReader(""), board, sock); code != 2 || called {
+		t.Fatalf("empty code %d called %v", code, called)
+	}
+	if code := runWithBroker([]string{"help"}, &out, &errb, strings.NewReader(""), board, sock); code != 0 || called {
+		t.Fatalf("help code %d called %v", code, called)
+	}
+
+	// Unreachable broker exits 1 and never prints the secret text.
+	out.Reset()
+	errb.Reset()
+	badSock := filepath.Join(t.TempDir(), "missing.sock")
+	if code := runWithBroker([]string{"secret payload"}, &out, &errb, strings.NewReader(""), board, badSock); code != 1 || out.Len() != 0 {
+		t.Fatalf("unreachable code %d out %q err %q", code, out.String(), errb.String())
+	}
+	if strings.Contains(errb.String(), "secret") {
+		t.Fatalf("stderr leaked text: %q", errb.String())
 	}
 }
