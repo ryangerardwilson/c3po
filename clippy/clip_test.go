@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -165,5 +167,48 @@ func TestWLCopyDiscoversLiveWaylandSocketWhenUnsetOrStale(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(seenDisplay); string(got) != "wayland-test" {
 		t.Fatalf("synthetic WAYLAND_DISPLAY became %q, want wayland-test", got)
+	}
+}
+
+func TestWLCopyServerSurvivesCallerProcessGroupKill(t *testing.T) {
+	if os.Getenv("CLIPPY_SUBPROC_TEST") == "1" {
+		if err := (WLCopy{Bin: os.Getenv("CLIP_BIN")}).Copy("hello", &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	dir := t.TempDir()
+	pidfile := filepath.Join(dir, "server.pid")
+	script := "#!/bin/sh\nset -eu\ncat >/dev/null\nsleep 30 </dev/null >/dev/null 2>&1 &\necho $! > \"$CLIP_PID\"\nexit 0\n"
+	bin := filepath.Join(dir, "wl-copy")
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(self, "-test.run=^TestWLCopyServerSurvivesCallerProcessGroupKill$")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Env = append(os.Environ(), "CLIPPY_SUBPROC_TEST=1", "CLIP_BIN="+bin, "CLIP_PID="+pidfile)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("subproc failed: %v\n%s", err, out)
+	}
+	raw, err := os.ReadFile(pidfile)
+	if err != nil {
+		t.Fatalf("read server pid: %v", err)
+	}
+	serverPID, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatalf("parse server pid %q: %v", raw, err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(serverPID, syscall.SIGKILL) })
+
+	// Simulate an agent CLI reaping the tool call's entire process group.
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	time.Sleep(50 * time.Millisecond)
+
+	if err := syscall.Kill(serverPID, 0); err != nil {
+		t.Fatalf("wl-copy background server (pid %d) was killed by caller process-group reap: %v", serverPID, err)
 	}
 }

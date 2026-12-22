@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -45,6 +46,10 @@ func (w WLCopy) Copy(text string, stderr io.Writer) error {
 	cmd := exec.Command(bin)
 	cmd.Env = resolveEnv(w.Env)
 	cmd.Stdin = strings.NewReader(text)
+	// Start wl-copy in its own session and process group so its forked
+	// clipboard-serving child survives when a caller (such as an agent
+	// CLI's bash tool) kills the command's process group on exit.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if file, ok := stderr.(*os.File); ok {
 		cmd.Stderr = file
 	}
