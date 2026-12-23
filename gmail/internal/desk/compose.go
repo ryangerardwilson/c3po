@@ -102,6 +102,13 @@ func (e Env) previewDraft(acct config.Account, params []string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if req.Draft != "" {
+		body, err := readDraft(e.paths().Expand(req.Draft))
+		if err != nil {
+			return 0, err
+		}
+		req.Body = body
+	}
 	req.To = resolveContact(req.To, acct.Contacts)
 	cc := resolveAll(csv(req.CC), acct.Contacts)
 	bcc := resolveAll(csv(req.BCC), acct.Contacts)
@@ -234,6 +241,13 @@ func (e Env) previewSend(acct config.Account, params []string) (int, error) {
 		fmt.Fprintf(e.Stdout, "preview_send from=%s mode=editor side_effects=none\n", acct.Email)
 		return 0, nil
 	}
+	if req.Draft != "" {
+		body, err := readDraft(e.paths().Expand(req.Draft))
+		if err != nil {
+			return 0, err
+		}
+		req.Body = body
+	}
 	req.To = resolveContact(req.To, acct.Contacts)
 	cc := resolveAll(csv(req.CC), acct.Contacts)
 	bcc := resolveAll(csv(req.BCC), acct.Contacts)
@@ -246,6 +260,13 @@ func (e Env) previewReply(acct config.Account, params []string) (int, error) {
 	req, err := parseReply(params)
 	if err != nil {
 		return 0, err
+	}
+	if req.Draft != "" {
+		body, err := readDraft(e.paths().Expand(req.Draft))
+		if err != nil {
+			return 0, err
+		}
+		req.Body = body
 	}
 	cc := resolveAll(csv(req.CC), acct.Contacts)
 	bcc := resolveAll(csv(req.BCC), acct.Contacts)

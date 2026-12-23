@@ -159,3 +159,32 @@ func TestHookJudgesTargetNotSessionDirectory(t *testing.T) {
 		})
 	}
 }
+
+func TestHookAllowsShellRedirectsToScratchEnv(t *testing.T) {
+	repo, cfg := enforcedRepo(t)
+	scratch := t.TempDir()
+	tmp := t.TempDir()
+	t.Setenv("C3PO_SCRATCH", scratch)
+	t.Setenv("C3PO_WORKTREE", repo)
+	t.Setenv("TMPDIR", tmp)
+
+	cases := []struct {
+		name string
+		cmd  string
+		want string
+	}{
+		{"braced C3PO_SCRATCH redirect", `cat <<EOF > "${C3PO_SCRATCH}/draft.txt"` + "\nhi\nEOF", "allow"},
+		{"plain C3PO_SCRATCH redirect", `echo hi > "$C3PO_SCRATCH/out.txt"`, "allow"},
+		{"derived SCRATCH from C3PO_SCRATCH", `SCRATCH="${C3PO_SCRATCH}/sub"; echo hi > "$SCRATCH/file.txt"`, "allow"},
+		{"TMPDIR redirect", `echo hi > "$TMPDIR/out.txt"`, "allow"},
+		{"C3PO_WORKTREE redirect still denied", `echo hi > "${C3PO_WORKTREE}/a.go"`, "deny"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			req := Request{Cwd: repo, ToolName: "Bash", ToolInput: map[string]any{"command": c.cmd}}
+			if got := decide(t, cfg, req); got != c.want {
+				t.Fatalf("cmd=%q got %s, want %s", c.cmd, got, c.want)
+			}
+		})
+	}
+}

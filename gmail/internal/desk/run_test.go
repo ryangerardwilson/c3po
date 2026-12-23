@@ -241,6 +241,40 @@ func run(t *testing.T, box *fakeBox, args []string) (string, string, int) {
 	return out.String(), err.String(), code
 }
 
+func TestPreviewBodyFromFileReadsBodyChars(t *testing.T) {
+	draftDir := t.TempDir()
+	draftPath := filepath.Join(draftDir, "body.txt")
+	body := "Hello from a draft file!\nSecond line."
+	if err := os.WriteFile(draftPath, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantChars := "body_chars=37"
+
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"preview send", []string{"1", "preview", "send", "to", "boss", "subject", "Status", "body", "from", draftPath}},
+		{"preview draft", []string{"1", "preview", "draft", "to", "boss", "subject", "Status", "body", "from", draftPath}},
+		{"preview reply", []string{"1", "preview", "reply", "to", "m1", "body", "from", draftPath}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, errOut, code := run(t, &fakeBox{}, tc.args)
+			if code != 0 || errOut != "" {
+				t.Fatalf("code=%d err=%q out=%q", code, errOut, out)
+			}
+			if !strings.Contains(out, wantChars) {
+				t.Fatalf("output %q does not contain %q", out, wantChars)
+			}
+		})
+	}
+
+	_, errOut, code := run(t, &fakeBox{}, []string{"1", "preview", "send", "to", "boss", "subject", "Status", "body", "from", filepath.Join(draftDir, "missing.txt")})
+	if code == 0 || !strings.Contains(errOut, "Could not read draft file") {
+		t.Fatalf("missing draft preview code=%d err=%q", code, errOut)
+	}
+}
+
 func testEnv(t *testing.T, box *fakeBox) Env {
 	t.Helper()
 	dir := t.TempDir()

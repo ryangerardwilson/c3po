@@ -4,6 +4,7 @@
 package gmail
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -15,12 +16,41 @@ import (
 	"github.com/ryangerardwilson/c3po/gmail/internal/config"
 	"github.com/ryangerardwilson/c3po/gmail/internal/desk"
 	"github.com/ryangerardwilson/c3po/gmail/internal/oauth"
+	"github.com/ryangerardwilson/c3po/internal/brokerwire"
 	"github.com/ryangerardwilson/c3po/internal/sqlxdb"
 )
 
+// BrokerOp is the broker operation c3po gmail asks for inside a Session.
+const BrokerOp = "gmail"
+
 // Run runs c3po gmail and returns the exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
+	return runWithBroker(args, stdout, stderr, brokerwire.Socket())
+}
+
+func runWithBroker(args []string, stdout, stderr io.Writer, broker string) int {
+	if broker != "" && !localOnly(args) {
+		cwd, _ := os.Getwd()
+		code, err := brokerwire.Call(broker, brokerwire.Request{Op: BrokerOp, Args: args, Dir: cwd}, stdout, stderr)
+		if err != nil {
+			fmt.Fprintln(stderr, "c3po:", err)
+		}
+		return code
+	}
 	return wire(desk.Env{Stdout: stdout, Stderr: stderr, Stdin: os.Stdin}).RunCode(args)
+}
+
+func localOnly(args []string) bool {
+	if len(args) == 0 {
+		return true
+	}
+	if len(args) == 1 {
+		switch args[0] {
+		case "help", "-h", "--help", "version", "-v", "--version":
+			return true
+		}
+	}
+	return false
 }
 
 func wire(e desk.Env) desk.Env {

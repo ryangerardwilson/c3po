@@ -571,7 +571,13 @@ func shellWrites(cmd, cwd string) []string {
 // given, the generator commands it runs outside c3po ast exec.
 func analyzeShell(cmd, cwd string, cfg *config.Config) *writeAnalysis {
 	home, _ := os.UserHomeDir()
-	a := &writeAnalysis{home: home, vars: map[string]string{"HOME": home}, cfg: cfg}
+	vars := map[string]string{"HOME": home}
+	for _, name := range []string{"C3PO_SCRATCH", "C3PO_WORKTREE", "TMPDIR"} {
+		if val := os.Getenv(name); filepath.IsAbs(val) {
+			vars[name] = filepath.Clean(val)
+		}
+	}
+	a := &writeAnalysis{home: home, vars: vars, cfg: cfg}
 	a.script(cmd, cwd, 0)
 	return a
 }
